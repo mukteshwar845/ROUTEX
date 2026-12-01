@@ -11,6 +11,7 @@ from app.schemas.api import (
     ModelCreateRequest,
     ModelUpdateRequest,
     ProviderCreateRequest,
+    ProviderCredentialsRequest,
     ProviderUpdateRequest,
 )
 
@@ -20,7 +21,9 @@ router = APIRouter(tags=["models_and_providers"])
 def _serialize_provider(p: ModelProvider) -> dict:
     has_key = True
     if p.api_key_env_var:
-        has_key = bool(getattr(settings, p.api_key_env_var, None))
+        has_key = bool(getattr(settings, p.api_key_env_var, None)) or provider_registry.has_runtime_key(
+            p.name
+        )
     return {
         "id": p.id,
         "name": p.name,
@@ -131,13 +134,57 @@ async def update_provider(
     provider = res.scalar_one_or_none()
     if not provider:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for k, v in updates.items():
         setattr(provider, k, v)
-    await db.commit()
-    await db.refresh(provider)
-    if provider.is_enabled:
+    if "base_url" in updates:
+        provider_registry.invalidate(provider.name)
+
+    if not provider.is_enabled:
+        provider.status = "disabled"
+        provider.last_error = "Disabled by administrator"
+        m_res = await db.execute(select(LLMModel).where(LLMModel.provider_id == provider.id))
+        for m in m_res.scalars().all():
+            m.is_available = False
+        await db.commit()
+        await db.refresh(provider)
+    else:
+        await db.commit()
+        await db.refresh(provider)
         await provider_registry.sync_provider_health(db, provider)
     return _serialize_provider(provider)
+
+
+@router.post("/providers/{provider_id}/credentials")
+async def configure_provider_credentials(
+    provider_id: str,
+    payload: ProviderCredentialsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+    provider = res.scalar_one_or_none()
+    if not provider:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
+
+    if payload.base_url:
+        provider.base_url = payload.base_url.strip()
+        provider_registry.invalidate(provider.name)
+    if payload.api_key is not None:
+        provider_registry.set_runtime_key(provider.name, payload.api_key)
+    provider.is_enabled = True
+    await db.commit()
+
+    health = await provider_registry.sync_provider_health(db, provider)
+    return {
+        "provider": _serialize_provider(provider),
+        "health": {
+            "status": health.status,
+            "available_models": health.available_models,
+            "latency_ms": health.latency_ms,
+            "error": health.error,
+        },
+    }
 
 
 @router.get("/models")

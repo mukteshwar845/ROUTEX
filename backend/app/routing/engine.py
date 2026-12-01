@@ -521,6 +521,7 @@ class IntelligentRouterEngine:
 
         min_quality = rule.min_quality_score if rule else 0.65
         excluded_ids: set[str] = set()
+        failed_provider_ids: set[str] = set()
         current_candidate: ModelCandidate | None = initial_candidate
         attempt = 0
         escalation_count = 0
@@ -646,10 +647,12 @@ class IntelligentRouterEngine:
                     }
                 )
                 excluded_ids.add(current_candidate.model_id)
+                failed_provider_ids.add(current_candidate.provider_id)
                 if escalation_count < max_escalations:
                     next_tier = self._next_escalation_tier(current_candidate.tier) or current_candidate.tier
+                    healthy_candidates = [c for c in candidates if c.provider_id not in failed_provider_ids]
                     nxt, _, _ = select_candidate_model(
-                        candidates=candidates,
+                        candidates=healthy_candidates or candidates,
                         analysis=analysis,
                         preference="auto",
                         rule=rule,

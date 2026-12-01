@@ -3,11 +3,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { Loader2, Sparkles } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useAppStore } from "@/store/useAppStore";
-import type { User, Workspace } from "@/types";
+import type { User, UserPreferences, Workspace } from "@/types";
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { setAuth, setWorkspaces } = useAppStore();
+  const { setAuth, setWorkspaces, setPreferences } = useAppStore();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -23,8 +23,12 @@ export const LoginPage: React.FC = () => {
         body: JSON.stringify({ email, password }),
       });
       setAuth(res.access_token, res.user);
-      const ws = await apiFetch<Workspace[]>("/workspaces");
+      const [ws, prefs] = await Promise.all([
+        apiFetch<Workspace[]>("/workspaces"),
+        apiFetch<UserPreferences>("/settings"),
+      ]);
       setWorkspaces(ws);
+      setPreferences(prefs);
       navigate("/");
     } catch (err: any) {
       setError(err.message || "Failed to sign in.");
@@ -103,7 +107,7 @@ export const LoginPage: React.FC = () => {
 
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
-  const { setAuth, setWorkspaces } = useAppStore();
+  const { setAuth, setWorkspaces, setPreferences } = useAppStore();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -124,8 +128,12 @@ export const RegisterPage: React.FC = () => {
         body: JSON.stringify({ full_name: fullName, email, password }),
       });
       setAuth(res.access_token, res.user);
-      const ws = await apiFetch<Workspace[]>("/workspaces");
+      const [ws, prefs] = await Promise.all([
+        apiFetch<Workspace[]>("/workspaces"),
+        apiFetch<UserPreferences>("/settings"),
+      ]);
       setWorkspaces(ws);
+      setPreferences(prefs);
       navigate("/");
     } catch (err: any) {
       setError(err.message || "Registration failed.");

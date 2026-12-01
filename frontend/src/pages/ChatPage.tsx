@@ -59,9 +59,11 @@ export const ChatPage: React.FC = () => {
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<Message | null>(null);
   const [routingNotice, setRoutingNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [lastFailedPayload, setLastFailedPayload] = useState<Record<string, any> | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const preserveErrorRef = useRef(false);
 
   const { data: conversation, isLoading } = useQuery<Conversation>({
     queryKey: ["conversation", conversationId],
@@ -88,8 +90,13 @@ export const ChatPage: React.FC = () => {
     // Clear transient stream UI when switching conversations
     setOptimisticUserMsg(null);
     setStreamingAssistant(null);
-    setErrorBanner(null);
     setRoutingNotice(null);
+    if (preserveErrorRef.current) {
+      preserveErrorRef.current = false;
+      return;
+    }
+    setErrorBanner(null);
+    setLastFailedPayload(null);
   }, [conversationId]);
 
   const handleUploadFiles = async (fileList: FileList) => {
@@ -151,6 +158,7 @@ export const ChatPage: React.FC = () => {
     });
 
     let createdConvId: string | null = conversationId || null;
+    let hadError = false;
 
     try {
       await streamChatRequest(
@@ -184,10 +192,16 @@ export const ChatPage: React.FC = () => {
             );
           },
           onError: (errMsg) => {
+            hadError = true;
             setErrorBanner(errMsg);
+            setLastFailedPayload({
+              ...payload,
+              conversation_id: createdConvId || payload.conversation_id || null,
+            });
           },
           onSaved: async (saved) => {
             const targetId = saved.conversation_id || createdConvId;
+            setLastFailedPayload(null);
             await queryClient.invalidateQueries({ queryKey: ["conversations"] });
             if (targetId) {
               await queryClient.invalidateQueries({ queryKey: ["conversation", targetId] });
@@ -201,7 +215,12 @@ export const ChatPage: React.FC = () => {
       );
     } catch (err: any) {
       if (err?.name !== "AbortError") {
+        hadError = true;
         setErrorBanner(err?.message || "Failed to stream response.");
+        setLastFailedPayload({
+          ...payload,
+          conversation_id: createdConvId || payload.conversation_id || null,
+        });
       }
     } finally {
       setIsStreaming(false);
@@ -213,6 +232,10 @@ export const ChatPage: React.FC = () => {
       if (createdConvId) {
         queryClient.invalidateQueries({ queryKey: ["conversation", createdConvId] });
         queryClient.invalidateQueries({ queryKey: ["conversations"] });
+        if (hadError && !conversationId) {
+          preserveErrorRef.current = true;
+          navigate(`/c/${createdConvId}`, { replace: true });
+        }
       }
     }
   };
@@ -391,15 +414,26 @@ export const ChatPage: React.FC = () => {
               {errorBanner && (
                 <div className="my-3 flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200">
                   <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <p>{errorBanner}</p>
-                    <button
-                      type="button"
-                      onClick={() => navigate("/models")}
-                      className="text-cyan-300 underline hover:text-cyan-200"
-                    >
-                      Configure providers in Explore Models →
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate("/models")}
+                        className="text-cyan-300 underline hover:text-cyan-200"
+                      >
+                        Configure providers in Explore Models →
+                      </button>
+                      {lastFailedPayload && !isStreaming && (
+                        <button
+                          type="button"
+                          onClick={() => runStream(lastFailedPayload, false)}
+                          className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/25"
+                        >
+                          Retry message
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

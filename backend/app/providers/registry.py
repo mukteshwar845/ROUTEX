@@ -15,6 +15,29 @@ from app.providers.openai_compat import OpenAICompatibleProvider
 class ProviderRegistry:
     def __init__(self) -> None:
         self._instances: dict[str, BaseLLMProvider] = {}
+        self._runtime_keys: dict[str, str] = {}
+
+    def set_runtime_key(self, provider_name: str, api_key: str | None) -> None:
+        if api_key and api_key.strip():
+            self._runtime_keys[provider_name] = api_key.strip()
+        else:
+            self._runtime_keys.pop(provider_name, None)
+        self.invalidate(provider_name)
+
+    def has_runtime_key(self, provider_name: str) -> bool:
+        return bool(self._runtime_keys.get(provider_name))
+
+    def invalidate(self, provider_name: str) -> None:
+        stale = [k for k in self._instances if k.startswith(f"{provider_name}:")]
+        for k in stale:
+            self._instances.pop(k, None)
+
+    def _resolve_key(self, provider_record: ModelProvider, env_attr: str | None) -> str | None:
+        if provider_record.name in self._runtime_keys:
+            return self._runtime_keys[provider_record.name]
+        if env_attr:
+            return getattr(settings, env_attr, None)
+        return None
 
     def get_adapter(self, provider_record: ModelProvider) -> BaseLLMProvider:
         key = f"{provider_record.name}:{provider_record.base_url}"
@@ -28,24 +51,24 @@ class ProviderRegistry:
             adapter = OpenAICompatibleProvider(
                 provider_name="openai",
                 base_url=provider_record.base_url,
-                api_key=settings.OPENAI_API_KEY,
+                api_key=self._resolve_key(provider_record, "OPENAI_API_KEY"),
             )
         elif ptype == "openrouter":
             adapter = OpenAICompatibleProvider(
                 provider_name="openrouter",
                 base_url=provider_record.base_url,
-                api_key=settings.OPENROUTER_API_KEY,
+                api_key=self._resolve_key(provider_record, "OPENROUTER_API_KEY"),
                 extra_headers={"HTTP-Referer": settings.FRONTEND_URL, "X-Title": "ROUTEX"},
             )
         elif ptype == "anthropic":
             adapter = AnthropicProvider(
                 base_url=provider_record.base_url,
-                api_key=settings.ANTHROPIC_API_KEY,
+                api_key=self._resolve_key(provider_record, "ANTHROPIC_API_KEY"),
             )
         elif ptype == "gemini":
             adapter = GeminiProvider(
                 base_url=provider_record.base_url,
-                api_key=settings.GEMINI_API_KEY,
+                api_key=self._resolve_key(provider_record, "GEMINI_API_KEY"),
             )
         else:
             raise ValueError(f"Unsupported provider type: {ptype}")

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Sliders, Trash2 } from "lucide-react";
+import { Pencil, Plus, Sliders, Trash2 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { apiFetch } from "@/lib/api";
 import { useAppStore } from "@/store/useAppStore";
@@ -10,6 +10,7 @@ export const RulesPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { activeWorkspaceId } = useAppStore();
   const [creating, setCreating] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -36,23 +37,32 @@ export const RulesPage: React.FC = () => {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const payload = {
+      name: form.name,
+      description: form.description || null,
+      local_max_complexity: Number(form.local_max_complexity),
+      balanced_max_complexity: Number(form.balanced_max_complexity),
+      daily_budget_usd: form.daily_budget_usd ? Number(form.daily_budget_usd) : null,
+      monthly_budget_usd: form.monthly_budget_usd ? Number(form.monthly_budget_usd) : null,
+      max_escalations: Number(form.max_escalations),
+      min_quality_score: Number(form.min_quality_score),
+      enable_task_splitting: form.enable_task_splitting,
+      force_tier: form.force_tier || null,
+    };
     try {
-      await apiFetch(`/routing-rules?workspace_id=${encodeURIComponent(activeWorkspaceId || "")}`, {
-        method: "POST",
-        body: JSON.stringify({
-          name: form.name,
-          description: form.description || null,
-          local_max_complexity: Number(form.local_max_complexity),
-          balanced_max_complexity: Number(form.balanced_max_complexity),
-          daily_budget_usd: form.daily_budget_usd ? Number(form.daily_budget_usd) : null,
-          monthly_budget_usd: form.monthly_budget_usd ? Number(form.monthly_budget_usd) : null,
-          max_escalations: Number(form.max_escalations),
-          min_quality_score: Number(form.min_quality_score),
-          enable_task_splitting: form.enable_task_splitting,
-          force_tier: form.force_tier || null,
-        }),
-      });
+      if (editingRuleId) {
+        await apiFetch(`/routing-rules/${editingRuleId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch(
+          `/routing-rules?workspace_id=${encodeURIComponent(activeWorkspaceId || "")}`,
+          { method: "POST", body: JSON.stringify(payload) }
+        );
+      }
       setCreating(false);
+      setEditingRuleId(null);
       setForm({
         name: "",
         description: "",
@@ -69,6 +79,24 @@ export const RulesPage: React.FC = () => {
     } catch (err: any) {
       setError(err.message || "Failed to save rule.");
     }
+  };
+
+  const handleStartEdit = (rule: RoutingRule) => {
+    setEditingRuleId(rule.id);
+    setForm({
+      name: rule.name,
+      description: rule.description || "",
+      local_max_complexity: rule.local_max_complexity,
+      balanced_max_complexity: rule.balanced_max_complexity,
+      daily_budget_usd: rule.daily_budget_usd !== null ? String(rule.daily_budget_usd) : "",
+      monthly_budget_usd: rule.monthly_budget_usd !== null ? String(rule.monthly_budget_usd) : "",
+      max_escalations: rule.max_escalations,
+      min_quality_score: rule.min_quality_score,
+      enable_task_splitting: rule.enable_task_splitting,
+      force_tier: rule.force_tier || "",
+    });
+    setCreating(true);
+    setError(null);
   };
 
   const handleToggle = async (rule: RoutingRule) => {
@@ -96,7 +124,10 @@ export const RulesPage: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => setCreating(!creating)}
+            onClick={() => {
+              setEditingRuleId(null);
+              setCreating(!creating);
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-medium text-black hover:bg-neutral-200"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -109,7 +140,9 @@ export const RulesPage: React.FC = () => {
             onSubmit={handleCreate}
             className="rounded-2xl border border-border-subtle bg-bg-card p-5 space-y-4"
           >
-            <h3 className="text-sm font-semibold">Create Routing Policy</h3>
+            <h3 className="text-sm font-semibold">
+              {editingRuleId ? "Edit Routing Policy" : "Create Routing Policy"}
+            </h3>
             {error && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
                 {error}
@@ -270,6 +303,13 @@ export const RulesPage: React.FC = () => {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleStartEdit(r)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-2.5 py-1.5 text-xs hover:bg-bg-hover"
+                >
+                  <Pencil className="h-3 w-3" /> Edit
+                </button>
                 <button
                   type="button"
                   onClick={() => handleToggle(r)}

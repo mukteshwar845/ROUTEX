@@ -21,6 +21,10 @@ export const ExploreModelsPage: React.FC = () => {
   const [editTier, setEditTier] = useState<"local" | "balanced" | "premium">("balanced");
   const [editQualityPrior, setEditQualityPrior] = useState("0.8");
   const [editContextWindow, setEditContextWindow] = useState("32768");
+  const [configuringProvider, setConfiguringProvider] = useState<ModelProviderInfo | null>(null);
+  const [provBaseUrl, setProvBaseUrl] = useState("");
+  const [provApiKey, setProvApiKey] = useState("");
+  const [provSaving, setProvSaving] = useState(false);
   const [addingModel, setAddingModel] = useState(false);
   const [newModel, setNewModel] = useState({
     provider_id: "",
@@ -70,6 +74,27 @@ export const ExploreModelsPage: React.FC = () => {
     });
     await queryClient.invalidateQueries({ queryKey: ["providers"] });
     await queryClient.invalidateQueries({ queryKey: ["models"] });
+  };
+
+  const handleSaveProviderConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!configuringProvider) return;
+    setProvSaving(true);
+    try {
+      await apiFetch(`/providers/${configuringProvider.id}/credentials`, {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: provBaseUrl.trim() || undefined,
+          api_key: provApiKey.trim() ? provApiKey.trim() : undefined,
+        }),
+      });
+      setProvApiKey("");
+      setConfiguringProvider(null);
+      await queryClient.invalidateQueries({ queryKey: ["providers"] });
+      await queryClient.invalidateQueries({ queryKey: ["models"] });
+    } finally {
+      setProvSaving(false);
+    }
   };
 
   const handleToggleModel = async (m: ModelInfo) => {
@@ -194,7 +219,7 @@ export const ExploreModelsPage: React.FC = () => {
                     <p className="mt-2 line-clamp-2 text-[11px] text-text-secondary">{p.last_error}</p>
                   )}
                 </div>
-                <div className="mt-4 flex justify-between items-center">
+                <div className="mt-4 flex justify-between items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleToggleProvider(p)}
@@ -206,15 +231,28 @@ export const ExploreModelsPage: React.FC = () => {
                   >
                     {p.is_enabled ? "Enabled" : "Disabled"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTestProvider(p.id)}
-                    disabled={testingId === p.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2.5 py-1 text-xs hover:bg-bg-hover"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${testingId === p.id ? "animate-spin" : ""}`} />
-                    <span>Test Connection</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfiguringProvider(p);
+                        setProvBaseUrl(p.base_url);
+                        setProvApiKey("");
+                      }}
+                      className="rounded-lg border border-border-subtle px-2.5 py-1 text-xs hover:bg-bg-hover"
+                    >
+                      Configure
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTestProvider(p.id)}
+                      disabled={testingId === p.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle px-2.5 py-1 text-xs hover:bg-bg-hover"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${testingId === p.id ? "animate-spin" : ""}`} />
+                      <span>Test</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -398,6 +436,66 @@ export const ExploreModelsPage: React.FC = () => {
             </div>
           )}
         </div>
+
+        {configuringProvider && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+            <form
+              onSubmit={handleSaveProviderConfig}
+              className="w-full max-w-md rounded-2xl border border-border-subtle bg-bg-card p-6 space-y-4"
+            >
+              <h3 className="text-sm font-semibold">
+                Configure Provider — {configuringProvider.display_name}
+              </h3>
+              <div>
+                <label className="mb-1 block text-xs text-text-secondary">Endpoint Base URL</label>
+                <input
+                  type="url"
+                  required
+                  value={provBaseUrl}
+                  onChange={(e) => setProvBaseUrl(e.target.value)}
+                  className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              {configuringProvider.api_key_env_var && (
+                <div>
+                  <label className="mb-1 block text-xs text-text-secondary">
+                    API Key ({configuringProvider.api_key_env_var})
+                  </label>
+                  <input
+                    type="password"
+                    value={provApiKey}
+                    onChange={(e) => setProvApiKey(e.target.value)}
+                    placeholder={
+                      configuringProvider.api_key_configured
+                        ? "Configured on server (leave blank to keep)"
+                        : "Enter API key (kept server-side only)"
+                    }
+                    className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
+                  />
+                  <p className="mt-1 text-[11px] text-text-secondary">
+                    Sent directly to the backend over POST and never returned to the browser.
+                  </p>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfiguringProvider(null)}
+                  className="rounded-lg px-3 py-1.5 text-xs text-text-secondary hover:bg-bg-hover"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={provSaving}
+                  className="rounded-lg bg-white px-3.5 py-1.5 text-xs font-medium text-black disabled:opacity-50"
+                >
+                  {provSaving ? "Testing..." : "Save & Test Connection"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {editingModel && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">

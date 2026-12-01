@@ -286,6 +286,7 @@ async def test_multipart_split_execution_and_benchmark_error_when_unconfigured(c
 
 
 async def _connect_ollama_and_openai(db_session, monkeypatch):
+    db_session.expire_all()
     monkeypatch.setattr(settings, "OLLAMA_ENABLED", True)
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-openai-key")
     ollama_p = (
@@ -332,6 +333,29 @@ async def test_local_success_fallback_manual_override_and_invalid_provider(clien
         assert test_res.status_code == 200
         assert test_res.json()["health"]["status"] == "unavailable"
         assert "401" in test_res.json()["health"]["error"]
+
+    # Runtime credentials endpoint stores key server-side only and updates status
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://api.openai.com/v1/models").mock(
+            return_value=httpx.Response(200, json={"data": [{"id": "gpt-4o-mini"}, {"id": "gpt-4o"}]})
+        )
+        cred_res = await client.post(
+            f"/api/v1/providers/{openai_p.id}/credentials",
+            headers=headers,
+            json={"api_key": "sk-runtime-secret-never-returned"},
+        )
+        assert cred_res.status_code == 200
+        assert cred_res.json()["health"]["status"] == "connected"
+        assert "sk-runtime-secret" not in cred_res.text
+
+        # Disabling provider marks it disabled and models unavailable
+        dis_res = await client.patch(
+            f"/api/v1/providers/{openai_p.id}",
+            headers=headers,
+            json={"is_enabled": False},
+        )
+        assert dis_res.status_code == 200
+        assert dis_res.json()["status"] == "disabled"
 
     await _connect_ollama_and_openai(db_session, monkeypatch)
 

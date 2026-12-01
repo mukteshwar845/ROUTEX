@@ -164,6 +164,11 @@ class ProviderUpdateRequest(BaseModel):
     is_enabled: bool | None = None
 
 
+class ProviderCredentialsRequest(BaseModel):
+    api_key: str | None = Field(default=None, max_length=500)
+    base_url: str | None = Field(default=None, min_length=5, max_length=500)
+
+
 class ModelCreateRequest(BaseModel):
     provider_id: str
     model_identifier: str = Field(min_length=1, max_length=200)

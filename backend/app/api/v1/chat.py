@@ -116,10 +116,21 @@ async def stream_chat(
     attachment_tokens = 0
     has_documents = False
 
-    if payload.attachment_ids:
+    attachment_ids_to_load = list(payload.attachment_ids)
+    if payload.regenerate_message_id and not attachment_ids_to_load:
+        prev_user_res = await db.execute(
+            select(Message)
+            .where(Message.conversation_id == conv.id, Message.role == "user")
+            .order_by(Message.created_at.desc())
+        )
+        last_user = prev_user_res.scalars().first()
+        if last_user and last_user.attachments_json:
+            attachment_ids_to_load = [a["id"] for a in last_user.attachments_json if a.get("id")]
+
+    if attachment_ids_to_load:
         att_res = await db.execute(
             select(Attachment).where(
-                Attachment.id.in_(payload.attachment_ids),
+                Attachment.id.in_(attachment_ids_to_load),
                 Attachment.user_id == current_user.id,
             )
         )
@@ -309,6 +320,11 @@ async def stream_chat(
                             "is_partial": is_partial,
                         },
                     )
+        except Exception as exc:
+            yield _format_sse(
+                "error",
+                {"error": f"Streaming failed: {exc}", "code": "stream_internal_error"},
+            )
         finally:
             _ACTIVE_STREAMS.pop(stream_id, None)
 
