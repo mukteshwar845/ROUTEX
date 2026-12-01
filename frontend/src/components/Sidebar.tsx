@@ -6,9 +6,11 @@ import {
   BookOpen,
   Boxes,
   Check,
+  ChevronsUpDown,
   GitBranch,
   HelpCircle,
   History,
+  Layers,
   LogOut,
   MessageSquare,
   Pencil,
@@ -83,8 +85,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [creatingWs, setCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
+
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
 
   const grouped = useMemo(() => groupConversationsByDate(conversations), [conversations]);
 
@@ -273,97 +278,150 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Bottom: Workspace selector, Settings, Help, User profile */}
-      <div className="border-t border-border-subtle p-2.5 space-y-1.5">
-        <div className="flex items-center gap-1.5">
-          <select
-            value={activeWorkspaceId || ""}
-            onChange={(e) => setActiveWorkspaceId(e.target.value)}
-            aria-label="Workspace selector"
-            className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-card px-2 py-1.5 text-xs text-text-primary focus:outline-none"
-          >
-            {workspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => setCreatingWs(!creatingWs)}
-            className="rounded-lg border border-border-subtle bg-bg-card p-1.5 text-text-secondary hover:text-text-primary"
-            title="New workspace"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+      {/* Bottom: Clean Account & Workspace Menu */}
+      <div className="relative border-t border-border-subtle/70 p-2.5">
+        {accountMenuOpen && (
+          <div className="absolute bottom-[68px] left-2.5 right-2.5 z-40 rounded-2xl border border-[#3A3A3A] bg-[#262626] p-1.5 shadow-2xl space-y-1">
+            {user && (
+              <div className="px-2.5 py-1.5 border-b border-[#333333]">
+                <div className="truncate text-xs font-medium text-[#F5F5F5]">{user.full_name}</div>
+                <div className="truncate text-[11px] text-[#71717A]">{user.email}</div>
+              </div>
+            )}
 
-        {creatingWs && (
-          <div className="flex items-center gap-1">
-            <input
-              type="text"
-              value={newWsName}
-              onChange={(e) => setNewWsName(e.target.value)}
-              placeholder="Workspace name"
-              className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-bg-primary px-2 py-1 text-xs focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={async () => {
-                if (newWsName.trim()) {
-                  await onCreateWorkspace(newWsName.trim());
-                  setNewWsName("");
-                  setCreatingWs(false);
-                }
-              }}
-              className="rounded-lg bg-violet-600 px-2 py-1 text-xs font-medium text-white"
-            >
-              Add
-            </button>
+            <div className="py-1">
+              <div className="flex items-center justify-between px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
+                <span className="inline-flex items-center gap-1">
+                  <Layers className="h-3 w-3" /> Workspaces
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCreatingWs(!creatingWs)}
+                  className="rounded p-0.5 text-[#A1A1AA] hover:bg-[#333333] hover:text-white"
+                  title="New workspace"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+
+              <div className="max-h-32 overflow-y-auto space-y-0.5">
+                {workspaces.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspaceId(w.id);
+                      setAccountMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                      w.id === activeWorkspaceId
+                        ? "bg-white/10 font-medium text-[#F5F5F5]"
+                        : "text-[#A1A1AA] hover:bg-[#323232] hover:text-[#F5F5F5]"
+                    }`}
+                  >
+                    <span className="truncate">{w.name}</span>
+                    {w.id === activeWorkspaceId && (
+                      <Check className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              {creatingWs && (
+                <div className="mt-1.5 flex items-center gap-1 px-1">
+                  <input
+                    type="text"
+                    value={newWsName}
+                    onChange={(e) => setNewWsName(e.target.value)}
+                    onKeyDown={async (e) => {
+                      if (e.key === "Enter" && newWsName.trim()) {
+                        await onCreateWorkspace(newWsName.trim());
+                        setNewWsName("");
+                        setCreatingWs(false);
+                      } else if (e.key === "Escape") {
+                        setCreatingWs(false);
+                      }
+                    }}
+                    placeholder="Workspace name"
+                    autoFocus
+                    className="min-w-0 flex-1 rounded-lg border border-[#3A3A3A] bg-[#1B1B1B] px-2 py-1 text-xs text-[#F5F5F5] focus:border-violet-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (newWsName.trim()) {
+                        await onCreateWorkspace(newWsName.trim());
+                        setNewWsName("");
+                        setCreatingWs(false);
+                      }
+                    }}
+                    className="rounded-lg bg-[#F5F5F5] px-2 py-1 text-[11px] font-medium text-[#171717]"
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-[#333333] pt-1 space-y-0.5">
+              <NavLink
+                to="/settings"
+                onClick={() => setAccountMenuOpen(false)}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-[#A1A1AA] hover:bg-[#323232] hover:text-[#F5F5F5] transition"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Settings</span>
+              </NavLink>
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onOpenHelp();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[#A1A1AA] hover:bg-[#323232] hover:text-[#F5F5F5] transition"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>Help &amp; Shortcuts</span>
+              </button>
+            </div>
+
+            <div className="border-t border-[#333333] pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  onLogout();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-[#A1A1AA] hover:bg-rose-500/10 hover:text-rose-400 transition"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign out</span>
+              </button>
+            </div>
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-1">
-          <div className="flex items-center gap-1">
-            <NavLink
-              to="/settings"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              <span>Settings</span>
-            </NavLink>
-            <button
-              type="button"
-              onClick={onOpenHelp}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              <span>Help</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={onLogout}
-            className="rounded-lg p-1.5 text-text-secondary hover:bg-bg-hover hover:text-rose-400"
-            title={`Sign out (${user?.email || ""})`}
-            aria-label="Sign out"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {user && (
-          <div className="flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-text-secondary">
-            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-500/20 text-[11px] font-semibold text-violet-300">
-              {user.full_name.slice(0, 1).toUpperCase()}
+        <button
+          type="button"
+          onClick={() => setAccountMenuOpen((o) => !o)}
+          aria-label="Account and workspace menu"
+          className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[#242424] transition"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-500/20 text-xs font-semibold text-violet-300 ring-1 ring-violet-500/30">
+              {(user?.full_name || "R").slice(0, 1).toUpperCase()}
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-text-primary">{user.full_name}</div>
-              <div className="truncate text-[11px]">{user.email}</div>
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-medium text-text-primary leading-tight">
+                {user?.full_name || "ROUTEX User"}
+              </div>
+              <div className="truncate text-[11px] text-text-secondary leading-tight mt-0.5">
+                {activeWorkspace?.name || "Personal Workspace"}
+              </div>
             </div>
           </div>
-        )}
+          <ChevronsUpDown className="h-4 w-4 shrink-0 text-[#71717A]" />
+        </button>
       </div>
     </aside>
   );

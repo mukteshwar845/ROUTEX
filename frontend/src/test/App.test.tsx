@@ -264,5 +264,17 @@ describe("ROUTEX Frontend Components", () => {
 
     fetchSpy.mockRestore();
   });
+
+  it("opens clean sidebar account & workspace menu with Settings, Help, and Sign out", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ChatPage />);
+
+    const accountBtn = screen.getByLabelText("Account and workspace menu");
+    await user.click(accountBtn);
+    expect(screen.getByText("Workspaces")).toBeInTheDocument();
+    expect(screen.getByText("Settings")).toBeInTheDocument();
+    expect(screen.getByText("Help & Shortcuts")).toBeInTheDocument();
+    expect(screen.getByText("Sign out")).toBeInTheDocument();
+  });
 });
 
