@@ -20,8 +20,11 @@ const renderWithProviders = (ui: React.ReactElement) => {
 };
 
 describe("ROUTEX Frontend Components", () => {
-  it("renders ChatGPT-style empty state and suggestion cards", () => {
+  it("renders ChatGPT-style empty state, Chat Workspace header, and suggestion cards", () => {
     renderWithProviders(<ChatPage />);
+    expect(screen.getByText("Chat Workspace")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search conversations")).toBeInTheDocument();
+    expect(screen.getByLabelText("Routing and model controls")).toBeInTheDocument();
     expect(screen.getByText("Where should we start?")).toBeInTheDocument();
     expect(screen.getByText("Write Code")).toBeInTheDocument();
     expect(screen.getByText("Debug & Fix")).toBeInTheDocument();
