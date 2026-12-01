@@ -8,6 +8,7 @@ import { CodeBlock } from "@/components/CodeBlock";
 import { MessageBubble } from "@/components/MessageBubble";
 import { LoginPage } from "@/pages/AuthPages";
 import { ChatPage } from "@/pages/ChatPage";
+import { ExploreModelsPage } from "@/pages/ExploreModelsPage";
 
 const renderWithProviders = (ui: React.ReactElement) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -154,6 +155,111 @@ describe("ROUTEX Frontend Components", () => {
     expect(screen.getByText(/passed/i)).toBeInTheDocument();
     await user.click(screen.getByText(/GPT-4o mini/i));
     expect(onRetry).toHaveBeenCalledWith("m1", "alt-1");
+  });
+
+  it("renders redesigned ExploreModelsPage with clean provider statuses, onboarding, and filterable registry", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/providers")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "p-oai",
+              name: "openai",
+              display_name: "OpenAI",
+              provider_type: "openai",
+              base_url: "https://api.openai.com/v1",
+              api_key_env_var: "OPENAI_API_KEY",
+              api_key_configured: false,
+              is_enabled: true,
+              status: "not_configured",
+              last_checked_at: null,
+              last_error: "Missing API key environment variable for openai",
+            },
+            {
+              id: "p-ol",
+              name: "ollama",
+              display_name: "Ollama (Local)",
+              provider_type: "ollama",
+              base_url: "http://localhost:11434",
+              api_key_env_var: null,
+              api_key_configured: true,
+              is_enabled: true,
+              status: "unavailable",
+              last_checked_at: null,
+              last_error: "Connection refused",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/models")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "m-oai",
+              provider_id: "p-oai",
+              provider_name: "openai",
+              provider_display_name: "OpenAI",
+              provider_status: "not_configured",
+              model_identifier: "gpt-4o-mini",
+              display_name: "GPT-4o mini",
+              tier: "balanced",
+              capabilities: ["chat", "code", "json_mode", "vision"],
+              context_window: 128000,
+              input_price_per_1m: 0.15,
+              output_price_per_1m: 0.6,
+              pricing_source: "configurable_default",
+              avg_latency_ms: null,
+              quality_score_prior: 0.85,
+              is_available: false,
+              is_enabled: true,
+            },
+            {
+              id: "m-ol",
+              provider_id: "p-ol",
+              provider_name: "ollama",
+              provider_display_name: "Ollama (Local)",
+              provider_status: "unavailable",
+              model_identifier: "llama3.2:3b",
+              display_name: "Llama 3.2 3B (Local)",
+              tier: "local",
+              capabilities: ["chat", "extraction"],
+              context_window: 128000,
+              input_price_per_1m: 0,
+              output_price_per_1m: 0,
+              pricing_source: "local_zero_cost",
+              avg_latency_ms: null,
+              quality_score_prior: 0.72,
+              is_available: false,
+              is_enabled: true,
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderWithProviders(<ExploreModelsPage />);
+
+    expect(await screen.findByText("Connect your first AI provider")).toBeInTheDocument();
+    expect(screen.getByText("Setup Required")).toBeInTheDocument();
+    expect(screen.getByText("Ollama Local Runtime")).toBeInTheDocument();
+    // Should NOT leak raw backend env var message on the main card
+    expect(screen.queryByText(/Missing API key environment variable/i)).not.toBeInTheDocument();
+
+    // Filter registry by search
+    const search = screen.getByPlaceholderText("Search models or identifiers...");
+    await user.type(search, "GPT-4o");
+    expect(screen.getAllByText("GPT-4o mini").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Llama 3.2 3B (Local)")).not.toBeInTheDocument();
+
+    fetchSpy.mockRestore();
   });
 });
 
