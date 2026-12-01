@@ -42,6 +42,9 @@ export interface AttachmentMeta {
 
 export interface ExecutionMetadata {
   routing_decision_id?: string;
+  original_prompt?: string;
+  request_mode?: string;
+  override_used?: boolean;
   model_id?: string;
   model_name?: string;
   model_identifier?: string;
@@ -49,18 +52,39 @@ export interface ExecutionMetadata {
   tier?: string;
   task_category?: string;
   complexity_score?: number;
+  complexity_level?: "low" | "medium" | "high" | string;
   reasoning_depth?: string;
   routing_reason?: string;
   input_tokens?: number;
   output_tokens?: number;
   total_tokens?: number;
+  estimated_cost_usd?: number;
   cost_usd?: number;
+  cost_basis?: "measured" | "estimated" | string;
   baseline_model?: string | null;
   baseline_estimated_cost_usd?: number;
   latency_ms?: number;
   escalated?: boolean;
   escalation_count?: number;
   escalation_reason?: string | null;
+  escalation_history?: Array<{
+    attempt: number;
+    model_name: string;
+    tier: string;
+    status: string;
+    tokens: number;
+    cost_usd: number;
+    latency_ms: number;
+    quality_score: number;
+    reason?: string | null;
+  }>;
+  alternative_models?: Array<{
+    model_id: string;
+    display_name: string;
+    tier: string;
+    provider_name: string;
+    estimated_cost_usd: number;
+  }>;
   was_split?: boolean;
   subtasks?: Array<{
     index: number;
@@ -75,6 +99,13 @@ export interface ExecutionMetadata {
     error?: string | null;
   }>;
   quality_score?: number | null;
+  validation_status?: string;
+  evaluation_method?: string | null;
+  validation_checks?: Array<{
+    name: string;
+    passed: boolean;
+    detail: string;
+  }>;
   is_partial?: boolean;
 }
 

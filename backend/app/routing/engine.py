@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.entities import (
+    AuditLog,
     CostRecord,
     LLMModel,
     ModelExecution,
@@ -401,11 +402,14 @@ class IntelligentRouterEngine:
             )
             return
 
+        is_override = bool(explicit_model_id or preference != "auto")
+        req_mode = "manual_model" if explicit_model_id else (f"manual_{preference}" if preference != "auto" else "auto")
+
         decision = RoutingDecision(
             workspace_id=workspace_id,
             user_id=user_id,
             conversation_id=conversation_id,
-            request_mode=preference if not explicit_model_id else "manual_model",
+            request_mode=req_mode,
             prompt_preview=prompt[:280],
             task_category=analysis.task_category,
             complexity_score=analysis.complexity_score,
@@ -426,6 +430,40 @@ class IntelligentRouterEngine:
         )
         db.add(decision)
         await db.flush()
+
+        if is_override:
+            db.add(
+                AuditLog(
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    action="routing.manual_override",
+                    resource_type="routing_decision",
+                    resource_id=decision.id,
+                    details_json={
+                        "request_mode": req_mode,
+                        "selected_model": initial_candidate.display_name,
+                        "selected_tier": initial_candidate.tier,
+                        "prompt_preview": prompt[:120],
+                    },
+                )
+            )
+
+        alternatives = [
+            {
+                "model_id": c.model_id,
+                "display_name": c.display_name,
+                "tier": c.tier,
+                "provider_name": c.provider_name,
+                "estimated_cost_usd": round(c.estimated_cost_usd, 8),
+            }
+            for c in sorted(candidates, key=lambda x: x.estimated_cost_usd)
+            if c.model_id != initial_candidate.model_id
+        ][:4]
+        complexity_level = (
+            "low"
+            if analysis.complexity_score <= 34
+            else ("medium" if analysis.complexity_score <= 69 else "high")
+        )
 
         # Emit initial routing decision event
         yield EngineEvent(
@@ -469,6 +507,9 @@ class IntelligentRouterEngine:
                 user_id=user_id,
                 overall_start=overall_start,
                 cancel_event=cancel_event,
+                alternatives=alternatives,
+                complexity_level=complexity_level,
+                original_prompt=prompt[:500],
             ):
                 yield ev
             return
@@ -489,6 +530,9 @@ class IntelligentRouterEngine:
         best_score = -1.0
         best_passed = False
         best_candidate = initial_candidate
+        best_eval: EvaluationResult | None = None
+        final_usage_source = "estimated"
+        attempt_history: list[dict[str, Any]] = []
         total_in = 0
         total_out = 0
         total_cost = 0.0
@@ -586,6 +630,20 @@ class IntelligentRouterEngine:
                     latency_ms=attempt_latency,
                     usage_source="estimated",
                     error_message=attempt_err,
+                    record_baseline=False,
+                )
+                attempt_history.append(
+                    {
+                        "attempt": attempt,
+                        "model_name": current_candidate.display_name,
+                        "tier": current_candidate.tier,
+                        "status": "failed",
+                        "tokens": 0,
+                        "cost_usd": 0.0,
+                        "latency_ms": round(attempt_latency, 2),
+                        "quality_score": 0.0,
+                        "reason": attempt_err,
+                    }
                 )
                 excluded_ids.add(current_candidate.model_id)
                 if escalation_count < max_escalations:
@@ -660,6 +718,19 @@ class IntelligentRouterEngine:
                 error_message=attempt_err,
                 record_baseline=not will_escalate,
             )
+            attempt_history.append(
+                {
+                    "attempt": attempt,
+                    "model_name": current_candidate.display_name,
+                    "tier": current_candidate.tier,
+                    "status": exec_status,
+                    "tokens": in_tok + out_tok,
+                    "cost_usd": round(c_actual, 8),
+                    "latency_ms": round(attempt_latency, 2),
+                    "quality_score": evaluation.score,
+                    "reason": evaluation.notes,
+                }
+            )
             total_in += in_tok
             total_out += out_tok
             total_cost += c_actual
@@ -672,6 +743,8 @@ class IntelligentRouterEngine:
                 best_score = evaluation.score
                 best_content = attempt_content
                 best_candidate = current_candidate
+                best_eval = evaluation
+                final_usage_source = usage_source
 
             if not will_escalate or nxt is None:
                 break
@@ -710,6 +783,9 @@ class IntelligentRouterEngine:
 
         metadata = {
             "routing_decision_id": decision.id,
+            "original_prompt": prompt[:500],
+            "request_mode": req_mode,
+            "override_used": is_override,
             "model_id": best_candidate.model_id,
             "model_name": best_candidate.display_name,
             "model_identifier": best_candidate.model_identifier,
@@ -717,21 +793,35 @@ class IntelligentRouterEngine:
             "tier": best_candidate.tier,
             "task_category": analysis.task_category,
             "complexity_score": analysis.complexity_score,
+            "complexity_level": complexity_level,
             "reasoning_depth": analysis.reasoning_depth,
             "routing_reason": routing_reason,
             "input_tokens": total_in,
             "output_tokens": total_out,
             "total_tokens": total_in + total_out,
+            "estimated_cost_usd": round(initial_candidate.estimated_cost_usd, 8),
             "cost_usd": round(total_cost, 8),
+            "cost_basis": "measured" if final_usage_source == "provider_reported" else "estimated",
             "baseline_model": baseline.display_name if baseline else None,
             "baseline_estimated_cost_usd": round(total_baseline_cost, 8),
             "latency_ms": round(total_latency, 2),
             "escalated": escalation_count > 0,
             "escalation_count": escalation_count,
             "escalation_reason": decision.escalation_reason,
+            "escalation_history": attempt_history,
+            "alternative_models": alternatives,
             "was_split": False,
             "is_partial": was_cancelled,
             "quality_score": max(0.0, best_score) if best_score >= 0 else None,
+            "validation_status": (
+                "passed" if (best_eval and best_eval.passed) else ("failed" if best_eval else "not_run")
+            ),
+            "evaluation_method": best_eval.evaluation_method if best_eval else None,
+            "validation_checks": (
+                [{"name": c.name, "passed": c.passed, "detail": c.detail} for c in best_eval.checks]
+                if best_eval
+                else []
+            ),
         }
         yield EngineEvent(event="metadata", data=metadata)
         yield EngineEvent(
@@ -757,6 +847,9 @@ class IntelligentRouterEngine:
         user_id: str,
         overall_start: float,
         cancel_event: asyncio.Event | None,
+        alternatives: list[dict[str, Any]] | None = None,
+        complexity_level: str = "medium",
+        original_prompt: str = "",
     ) -> AsyncIterator[EngineEvent]:
         context_prefix = "\n".join(
             f"{m.role.upper()}: {m.content[:1500]}" for m in base_messages[:-1][-4:]
@@ -933,24 +1026,34 @@ class IntelligentRouterEngine:
 
         metadata = {
             "routing_decision_id": decision.id,
+            "original_prompt": original_prompt,
+            "request_mode": "auto",
+            "override_used": False,
             "model_name": f"Multi-Model ({len(subtasks)} subtasks)",
             "tier": "split",
             "task_category": "multi_part",
             "complexity_score": decision.complexity_score,
+            "complexity_level": complexity_level,
             "reasoning_depth": decision.reasoning_depth,
             "routing_reason": f"Split into {len(subtasks)} subtasks routed independently across tiers.",
             "input_tokens": total_in,
             "output_tokens": total_out,
             "total_tokens": total_in + total_out,
+            "estimated_cost_usd": round(total_cost, 8),
             "cost_usd": round(total_cost, 8),
+            "cost_basis": "measured",
             "baseline_model": baseline.display_name if baseline else None,
             "baseline_estimated_cost_usd": round(total_base_cost, 8),
             "latency_ms": round(total_latency, 2),
             "escalated": False,
             "escalation_count": 0,
+            "escalation_history": [],
+            "alternative_models": alternatives or [],
             "was_split": True,
             "subtasks": subtask_records,
             "is_partial": has_failures,
+            "validation_status": "partial" if has_failures else "passed",
+            "evaluation_method": "task_specific_structural_validator",
         }
         yield EngineEvent(event="metadata", data=metadata)
         yield EngineEvent(

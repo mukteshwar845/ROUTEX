@@ -40,6 +40,13 @@ def test_task_splitting_decomposes_multipart_prompt():
     strategy_task = [s for s in subtasks if s.task_category == "strategy_planning"][0]
     assert len(strategy_task.depends_on) >= 1
 
+    dataset_prompt = (
+        "Analyse this dataset, calculate important statistics, identify trends, and generate a summary."
+    )
+    ds_subtasks = split_prompt_into_subtasks(dataset_prompt, enable_splitting=True, has_documents=True)
+    assert len(ds_subtasks) == 4
+    assert len(ds_subtasks[-1].depends_on) >= 1
+
 
 def test_cost_calculation_and_cheapest_suitable_selection():
     cost = calculate_cost_usd(1000, 500, input_price_per_1m=0.15, output_price_per_1m=0.60)

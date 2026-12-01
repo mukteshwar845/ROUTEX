@@ -7,7 +7,12 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.entities import LLMModel, ModelProvider, User
 from app.providers.registry import provider_registry
-from app.schemas.api import ModelCreateRequest, ModelUpdateRequest, ProviderCreateRequest
+from app.schemas.api import (
+    ModelCreateRequest,
+    ModelUpdateRequest,
+    ProviderCreateRequest,
+    ProviderUpdateRequest,
+)
 
 router = APIRouter(tags=["models_and_providers"])
 
@@ -112,6 +117,26 @@ async def create_provider(
     await db.commit()
     await db.refresh(provider)
     await provider_registry.sync_provider_health(db, provider)
+    return _serialize_provider(provider)
+
+
+@router.patch("/providers/{provider_id}")
+async def update_provider(
+    provider_id: str,
+    payload: ProviderUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(ModelProvider).where(ModelProvider.id == provider_id))
+    provider = res.scalar_one_or_none()
+    if not provider:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Provider not found.")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(provider, k, v)
+    await db.commit()
+    await db.refresh(provider)
+    if provider.is_enabled:
+        await provider_registry.sync_provider_health(db, provider)
     return _serialize_provider(provider)
 
 

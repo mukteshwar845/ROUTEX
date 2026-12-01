@@ -18,6 +18,9 @@ export const ExploreModelsPage: React.FC = () => {
   const [editingModel, setEditingModel] = useState<ModelInfo | null>(null);
   const [inPrice, setInPrice] = useState("");
   const [outPrice, setOutPrice] = useState("");
+  const [editTier, setEditTier] = useState<"local" | "balanced" | "premium">("balanced");
+  const [editQualityPrior, setEditQualityPrior] = useState("0.8");
+  const [editContextWindow, setEditContextWindow] = useState("32768");
   const [addingModel, setAddingModel] = useState(false);
   const [newModel, setNewModel] = useState({
     provider_id: "",
@@ -60,6 +63,15 @@ export const ExploreModelsPage: React.FC = () => {
     }
   };
 
+  const handleToggleProvider = async (p: ModelProviderInfo) => {
+    await apiFetch(`/providers/${p.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ is_enabled: !p.is_enabled }),
+    });
+    await queryClient.invalidateQueries({ queryKey: ["providers"] });
+    await queryClient.invalidateQueries({ queryKey: ["models"] });
+  };
+
   const handleToggleModel = async (m: ModelInfo) => {
     await apiFetch(`/models/${m.id}`, {
       method: "PATCH",
@@ -74,6 +86,9 @@ export const ExploreModelsPage: React.FC = () => {
     await apiFetch(`/models/${editingModel.id}`, {
       method: "PATCH",
       body: JSON.stringify({
+        tier: editTier,
+        quality_score_prior: parseFloat(editQualityPrior) || editingModel.quality_score_prior,
+        context_window: parseInt(editContextWindow, 10) || editingModel.context_window,
         input_price_per_1m: parseFloat(inPrice) || 0,
         output_price_per_1m: parseFloat(outPrice) || 0,
       }),
@@ -179,7 +194,18 @@ export const ExploreModelsPage: React.FC = () => {
                     <p className="mt-2 line-clamp-2 text-[11px] text-text-secondary">{p.last_error}</p>
                   )}
                 </div>
-                <div className="mt-4 flex justify-end">
+                <div className="mt-4 flex justify-between items-center">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleProvider(p)}
+                    className={`rounded-lg px-2.5 py-1 text-xs ${
+                      p.is_enabled
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "bg-neutral-500/20 text-text-secondary"
+                    }`}
+                  >
+                    {p.is_enabled ? "Enabled" : "Disabled"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleTestProvider(p.id)}
@@ -345,10 +371,13 @@ export const ExploreModelsPage: React.FC = () => {
                             setEditingModel(m);
                             setInPrice(String(m.input_price_per_1m));
                             setOutPrice(String(m.output_price_per_1m));
+                            setEditTier(m.tier);
+                            setEditQualityPrior(String(m.quality_score_prior));
+                            setEditContextWindow(String(m.context_window));
                           }}
                           className="rounded-lg border border-border-subtle px-2 py-1 hover:bg-bg-hover"
                         >
-                          Edit Price
+                          Configure
                         </button>
                         <button
                           type="button"
@@ -374,30 +403,68 @@ export const ExploreModelsPage: React.FC = () => {
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
             <form
               onSubmit={handleSavePricing}
-              className="w-full max-w-sm rounded-2xl border border-border-subtle bg-bg-card p-6 space-y-4"
+              className="w-full max-w-md rounded-2xl border border-border-subtle bg-bg-card p-6 space-y-4"
             >
-              <h3 className="text-sm font-semibold">Update Pricing — {editingModel.display_name}</h3>
-              <div>
-                <label className="mb-1 block text-xs text-text-secondary">Input Price ($ per 1M tokens)</label>
-                <input
-                  type="number"
-                  step="0.001"
-                  min="0"
-                  value={inPrice}
-                  onChange={(e) => setInPrice(e.target.value)}
-                  className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-sm"
-                />
+              <h3 className="text-sm font-semibold">Configure Model — {editingModel.display_name}</h3>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs text-text-secondary">Tier</label>
+                  <select
+                    value={editTier}
+                    onChange={(e) => setEditTier(e.target.value as "local" | "balanced" | "premium")}
+                    className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
+                  >
+                    <option value="local">Local</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="premium">Premium</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-text-secondary">Quality Prior (0–1)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="1"
+                    value={editQualityPrior}
+                    onChange={(e) => setEditQualityPrior(e.target.value)}
+                    className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
+                  />
+                </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs text-text-secondary">Output Price ($ per 1M tokens)</label>
+                <label className="mb-1 block text-xs text-text-secondary">Context Window (tokens)</label>
                 <input
                   type="number"
-                  step="0.001"
-                  min="0"
-                  value={outPrice}
-                  onChange={(e) => setOutPrice(e.target.value)}
-                  className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-sm"
+                  min="512"
+                  value={editContextWindow}
+                  onChange={(e) => setEditContextWindow(e.target.value)}
+                  className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs text-text-secondary">Input Price ($/1M)</label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    value={inPrice}
+                    onChange={(e) => setInPrice(e.target.value)}
+                    className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-text-secondary">Output Price ($/1M)</label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    value={outPrice}
+                    onChange={(e) => setOutPrice(e.target.value)}
+                    className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-2">
                 <button

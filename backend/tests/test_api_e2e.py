@@ -6,7 +6,7 @@ import respx
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.models.entities import LLMModel, ModelProvider
+from app.models.entities import AuditLog, LLMModel, ModelProvider, RoutingRule
 
 
 async def _register_user(client, email: str, name: str = "Test User") -> tuple[str, str]:
@@ -283,4 +283,191 @@ async def test_multipart_split_execution_and_benchmark_error_when_unconfigured(c
     assert d_list[0]["was_split"] is True
     assert len(d_list[0]["subtasks"]) == 3
     assert len(d_list[0]["executions"]) == 3
+
+
+async def _connect_ollama_and_openai(db_session, monkeypatch):
+    monkeypatch.setattr(settings, "OLLAMA_ENABLED", True)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test-openai-key")
+    ollama_p = (
+        await db_session.execute(select(ModelProvider).where(ModelProvider.name == "ollama"))
+    ).scalar_one()
+    openai_p = (
+        await db_session.execute(select(ModelProvider).where(ModelProvider.name == "openai"))
+    ).scalar_one()
+    ollama_p.is_enabled = True
+    ollama_p.status = "connected"
+    openai_p.is_enabled = True
+    openai_p.status = "connected"
+    for m in (await db_session.execute(select(LLMModel))).scalars().all():
+        if m.provider_id in (ollama_p.id, openai_p.id):
+            m.is_available = True
+    await db_session.commit()
+    return ollama_p, openai_p
+
+
+@pytest.mark.asyncio
+async def test_local_success_fallback_manual_override_and_invalid_provider(client, db_session, monkeypatch):
+    token, ws_id = await _register_user(client, "scenarios@example.com", "Scenario User")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Scenario 12: No providers available -> helpful error message
+    no_prov = await client.post(
+        "/api/v1/chat/stream",
+        headers=headers,
+        json={"workspace_id": ws_id, "message": "Hello"},
+    )
+    assert no_prov.status_code == 200
+    assert "No LLM providers are currently connected" in no_prov.text
+
+    # Scenario 12b: Invalid API key returns unavailable status cleanly
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-invalid")
+    openai_p = (
+        await db_session.execute(select(ModelProvider).where(ModelProvider.name == "openai"))
+    ).scalar_one()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get("https://api.openai.com/v1/models").mock(
+            return_value=httpx.Response(401, json={"error": {"message": "Incorrect API key"}})
+        )
+        test_res = await client.post(f"/api/v1/providers/{openai_p.id}/test", headers=headers)
+        assert test_res.status_code == 200
+        assert test_res.json()["health"]["status"] == "unavailable"
+        assert "401" in test_res.json()["health"]["error"]
+
+    await _connect_ollama_and_openai(db_session, monkeypatch)
+
+    # Scenario 5: Local model succeeds without escalation ($0 cost)
+    local_ok = (
+        json.dumps({"message": {"content": "The extracted launch date is 2026-08-10 and all checks look valid."}, "done": False})
+        + "\n"
+        + json.dumps({"message": {"content": ""}, "done": True, "prompt_eval_count": 14, "eval_count": 12})
+        + "\n"
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("http://localhost:11434/api/chat").mock(
+            return_value=httpx.Response(200, content=local_ok.encode("utf-8"))
+        )
+        r_local = await client.post(
+            "/api/v1/chat/stream",
+            headers=headers,
+            json={"workspace_id": ws_id, "message": "Extract the date: Launch is 2026-08-10."},
+        )
+        assert r_local.status_code == 200
+        assert '"tier": "local"' in r_local.text
+        assert '"escalated": false' in r_local.text
+        assert '"validation_status": "passed"' in r_local.text
+
+    # Scenario 6: Local model failure (HTTP 500) triggers automatic fallback to Balanced cloud model
+    fallback_stream = (
+        f"data: {json.dumps({'choices': [{'delta': {'content': 'Recovered via balanced cloud fallback: 2026-08-10.'}}]})}\n\n"
+        f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': 'stop'}]})}\n\n"
+        f"data: {json.dumps({'choices': [], 'usage': {'prompt_tokens': 16, 'completion_tokens': 10}})}\n\n"
+        "data: [DONE]\n\n"
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("http://localhost:11434/api/chat").mock(return_value=httpx.Response(500, text="Ollama crash"))
+        mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, content=fallback_stream.encode("utf-8"))
+        )
+        r_fb = await client.post(
+            "/api/v1/chat/stream",
+            headers=headers,
+            json={"workspace_id": ws_id, "message": "Extract the date: Launch is 2026-08-10."},
+        )
+        assert r_fb.status_code == 200
+        assert "event: escalation" in r_fb.text
+        assert "Recovered via balanced cloud fallback" in r_fb.text
+
+    # Scenario 7: User manually overrides to premium; override is logged in AuditLog and policy stays untouched
+    premium_stream = (
+        f"data: {json.dumps({'choices': [{'delta': {'content': 'Manual premium override response confirmed.'}}]})}\n\n"
+        f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': 'stop'}]})}\n\n"
+        f"data: {json.dumps({'choices': [], 'usage': {'prompt_tokens': 10, 'completion_tokens': 8}})}\n\n"
+        "data: [DONE]\n\n"
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, content=premium_stream.encode("utf-8"))
+        )
+        r_ov = await client.post(
+            "/api/v1/chat/stream",
+            headers=headers,
+            json={
+                "workspace_id": ws_id,
+                "message": "Extract the date: Launch is 2026-08-10.",
+                "model_preference": "premium",
+            },
+        )
+        assert r_ov.status_code == 200
+        assert '"override_used": true' in r_ov.text
+        assert '"tier": "premium"' in r_ov.text
+
+    audits = (
+        await db_session.execute(
+            select(AuditLog).where(AuditLog.action == "routing.manual_override")
+        )
+    ).scalars().all()
+    assert len(audits) == 1
+
+    rule = (
+        await db_session.execute(select(RoutingRule).where(RoutingRule.workspace_id == ws_id))
+    ).scalar_one()
+    assert rule.force_tier is None  # Automatic policy was NOT mutated
+
+
+@pytest.mark.asyncio
+async def test_live_benchmark_comparison_e2e(client, db_session, monkeypatch):
+    token, ws_id = await _register_user(client, "bench@example.com", "Bench User")
+    headers = {"Authorization": f"Bearer {token}"}
+    await _connect_ollama_and_openai(db_session, monkeypatch)
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post("http://localhost:11434/api/chat").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "message": {"content": "Release date is 2026-04-12 and v2.2 is 2026-06-01."},
+                    "prompt_eval_count": 20,
+                    "eval_count": 15,
+                },
+            )
+        )
+        mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "model": "gpt-4o",
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "Release date is 2026-04-12 and v2.2 is 2026-06-01."
+                            },
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 15},
+                },
+            )
+        )
+        bench = await client.post(
+            "/api/v1/benchmarks/run",
+            headers=headers,
+            json={
+                "name": "Local vs Premium Extraction",
+                "workspace_id": ws_id,
+                "prompts": [
+                    {
+                        "title": "Date Extraction",
+                        "category": "extraction",
+                        "prompt": "Extract dates from 2026-04-12 and 2026-06-01.",
+                        "expected_substrings": ["2026-04-12", "2026-06-01"],
+                    }
+                ],
+            },
+        )
+        assert bench.status_code == 201, bench.text
+        summary = bench.json()["summary_json"]
+        assert summary["routed_total_cost_usd"] == 0.0
+        assert summary["baseline_total_cost_usd"] > 0.0
+        assert summary["cost_savings_pct"] == 100.0
+        assert summary["avg_routed_quality_score"] == 1.0
 

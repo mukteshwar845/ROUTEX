@@ -41,7 +41,7 @@ CATEGORY_WEIGHTS: list[tuple[str, re.Pattern[str], int]] = [
     ),
     (
         "summarization",
-        re.compile(r"\b(summari[sz]e|tldr|tl;dr|key takeaways|condense|recap|brief overview)\b", re.IGNORECASE),
+        re.compile(r"\b(summar(?:y|i[sz]e|i[sz]ation)|tldr|tl;dr|key takeaways|condense|recap|brief overview)\b", re.IGNORECASE),
         8,
     ),
     (

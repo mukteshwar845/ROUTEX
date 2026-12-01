@@ -245,6 +245,27 @@ async def run_benchmark(
         analysis = analyze_request(item.prompt)
         routed_eval = evaluate_response_quality(item.prompt, routed_res.content, analysis)
 
+        def _combine_with_expected(eval_obj, text_val: str) -> tuple[float, list[dict]]:
+            checks_list = [
+                {"name": c.name, "passed": c.passed, "detail": c.detail} for c in eval_obj.checks
+            ]
+            if not item.expected_substrings:
+                return eval_obj.score, checks_list
+            lower = (text_val or "").lower()
+            matched = [s for s in item.expected_substrings if s.lower() in lower]
+            exp_passed = len(matched) == len(item.expected_substrings)
+            checks_list.append(
+                {
+                    "name": "expected_criteria_match",
+                    "passed": exp_passed,
+                    "detail": f"Matched {len(matched)}/{len(item.expected_substrings)} expected criteria",
+                }
+            )
+            score_val = round(sum(1 for c in checks_list if c["passed"]) / max(1, len(checks_list)), 3)
+            return score_val, checks_list
+
+        routed_score, routed_checks = _combine_with_expected(routed_eval, routed_res.content)
+
         # 2. Execute baseline model directly for real side-by-side measurement
         try:
             base_resp = await base_adapter.chat_completion(
@@ -258,12 +279,16 @@ async def run_benchmark(
                 base_model.output_price_per_1m,
             )
             base_eval = evaluate_response_quality(item.prompt, base_resp.content, analysis)
+            base_score, _ = _combine_with_expected(base_eval, base_resp.content)
+            base_content = base_resp.content
             base_latency = base_resp.latency_ms
             base_tokens = base_resp.total_tokens
             base_err = None
         except Exception as exc:
             base_cost = 0.0
             base_eval = evaluate_response_quality(item.prompt, "", analysis)
+            base_score = 0.0
+            base_content = ""
             base_latency = 0.0
             base_tokens = 0
             base_err = str(exc)
@@ -272,8 +297,8 @@ async def run_benchmark(
         baseline_total_cost += base_cost
         routed_latencies.append(routed_res.total_latency_ms)
         baseline_latencies.append(base_latency)
-        routed_quality_scores.append(routed_eval.score)
-        baseline_quality_scores.append(base_eval.score)
+        routed_quality_scores.append(routed_score)
+        baseline_quality_scores.append(base_score)
 
         results.append(
             {
@@ -285,21 +310,25 @@ async def run_benchmark(
                 "routed_cost_usd": round(routed_res.total_cost_usd, 6),
                 "routed_latency_ms": round(routed_res.total_latency_ms, 2),
                 "routed_tokens": routed_res.total_tokens,
-                "routed_quality_score": routed_eval.score,
+                "routed_quality_score": routed_score,
                 "routed_escalated": routed_res.escalated,
+                "routed_checks": routed_checks,
+                "routed_response_preview": (routed_res.content or "")[:300],
                 "baseline_model": base_model.display_name,
                 "baseline_cost_usd": round(base_cost, 6),
                 "baseline_latency_ms": round(base_latency, 2),
                 "baseline_tokens": base_tokens,
-                "baseline_quality_score": base_eval.score,
+                "baseline_quality_score": base_score,
+                "baseline_response_preview": (base_content or "")[:300],
                 "baseline_error": base_err,
             }
         )
 
     avg_routed_q = round(sum(routed_quality_scores) / max(1, len(routed_quality_scores)), 3)
     avg_base_q = round(sum(baseline_quality_scores) / max(1, len(baseline_quality_scores)), 3)
+    cost_saved_usd = round(baseline_total_cost - routed_total_cost, 6)
     cost_savings_pct = (
-        round(((baseline_total_cost - routed_total_cost) / baseline_total_cost) * 100.0, 2)
+        round((cost_saved_usd / baseline_total_cost) * 100.0, 2)
         if baseline_total_cost > 0
         else 0.0
     )
@@ -310,13 +339,14 @@ async def run_benchmark(
         "baseline_model": base_model.display_name,
         "routed_total_cost_usd": round(routed_total_cost, 6),
         "baseline_total_cost_usd": round(baseline_total_cost, 6),
+        "cost_saved_usd": cost_saved_usd,
         "cost_savings_pct": cost_savings_pct,
         "avg_routed_latency_ms": round(sum(routed_latencies) / max(1, len(routed_latencies)), 2),
         "avg_baseline_latency_ms": round(sum(baseline_latencies) / max(1, len(baseline_latencies)), 2),
         "avg_routed_quality_score": avg_routed_q,
         "avg_baseline_quality_score": avg_base_q,
         "quality_gap": round(avg_routed_q - avg_base_q, 3),
-        "evaluation_method": "task_specific_structural_validator",
+        "evaluation_method": "task_specific_structural_and_criteria_validator",
     }
     run.status = "completed"
     run.completed_at = datetime.now(timezone.utc)

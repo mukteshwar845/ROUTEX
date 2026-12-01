@@ -5,7 +5,7 @@ from app.routing.types import SubTaskSpec
 
 NUMBERED_ITEM_RE = re.compile(r"(?:^|\n)\s*(?:\d+[\.\)]|[-*])\s+([^\n]+)")
 ACTION_SPLIT_RE = re.compile(
-    r",\s*(?:and\s+then\s+|then\s+|and\s+)?(?=(?:summari[sz]e|extract|list|identify|explain|write|implement|fix|recommend|compare|analy[sz]e|create|design|generate|format|translate)\b)",
+    r",\s*(?:and\s+then\s+|then\s+|and\s+)?(?=(?:summari[sz]e|extract|list|identify|explain|write|implement|fix|recommend|compare|analy[sz]e|create|design|generate|format|translate|calculate|compute|evaluate|verify|inspect|review|draft|outline|check)\b)",
     re.IGNORECASE,
 )
 
@@ -62,10 +62,16 @@ def split_prompt_into_subtasks(
         distinct_categories.add(sub_analysis.task_category)
         distinct_tiers.add(tier)
 
-        # Synthesis/strategy subtasks typically depend on earlier extraction/summarization subtasks
+        # Synthesis/strategy/summary subtasks at the end depend on earlier analysis/extraction/calculation subtasks
         depends_on: list[int] = []
-        if idx > 0 and sub_analysis.task_category in ("strategy_planning", "formatting") and any(
-            st.task_category in ("extraction", "summarization", "document_analysis") for st in subtasks
+        if idx > 0 and sub_analysis.task_category in (
+            "strategy_planning",
+            "formatting",
+            "summarization",
+        ) and any(
+            st.task_category
+            in ("extraction", "summarization", "document_analysis", "math_reasoning", "general_qa")
+            for st in subtasks
         ):
             depends_on = [st.index for st in subtasks]
 

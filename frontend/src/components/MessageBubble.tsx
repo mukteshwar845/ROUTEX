@@ -156,10 +156,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   </span>
                 )}
                 {typeof meta.complexity_score === "number" && (
-                  <span>Score {meta.complexity_score}/100</span>
+                  <span>
+                    {meta.complexity_level ? `${meta.complexity_level.toUpperCase()} ` : ""}
+                    {meta.complexity_score}/100
+                  </span>
                 )}
                 {typeof meta.cost_usd === "number" && (
                   <span>${meta.cost_usd.toFixed(6)}</span>
+                )}
+                {meta.override_used && (
+                  <span className="rounded bg-cyan-500/15 px-1.5 py-0.2 text-[10px] text-cyan-300">
+                    Override
+                  </span>
                 )}
                 {meta.escalated && (
                   <span className="text-amber-400">Escalated ×{meta.escalation_count}</span>
@@ -170,44 +178,137 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
 
           {traceOpen && meta && (
-            <div className="rounded-xl border border-border-subtle bg-bg-card p-3 text-xs text-text-secondary space-y-1.5">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div>
-                  <span className="block text-[10px] uppercase">Category</span>
-                  <span className="text-text-primary font-medium">{meta.task_category}</span>
+            <div className="rounded-xl border border-border-subtle bg-bg-card p-3.5 text-xs text-text-secondary space-y-2.5">
+              {meta.original_prompt && (
+                <div className="border-b border-border-subtle/60 pb-2">
+                  <span className="block text-[10px] uppercase text-text-secondary">Original Request</span>
+                  <p className="mt-0.5 text-text-primary line-clamp-2">{meta.original_prompt}</p>
                 </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div>
-                  <span className="block text-[10px] uppercase">Tokens</span>
+                  <span className="block text-[10px] uppercase">Task &amp; Complexity</span>
                   <span className="text-text-primary font-medium">
-                    {meta.input_tokens ?? 0} in / {meta.output_tokens ?? 0} out
+                    {meta.task_category} · {meta.complexity_level || meta.reasoning_depth} ({meta.complexity_score ?? 0}/100)
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[10px] uppercase">Latency</span>
+                  <span className="block text-[10px] uppercase">Tokens (In / Out)</span>
                   <span className="text-text-primary font-medium">
-                    {meta.latency_ms ? `${Math.round(meta.latency_ms)} ms` : "—"}
+                    {meta.input_tokens ?? 0} / {meta.output_tokens ?? 0}
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[10px] uppercase">vs Baseline</span>
-                  <span className="text-emerald-400 font-medium">
-                    {typeof meta.baseline_estimated_cost_usd === "number"
-                      ? `$${meta.baseline_estimated_cost_usd.toFixed(6)}`
-                      : "—"}
+                  <span className="block text-[10px] uppercase">Est. vs Actual Cost</span>
+                  <span className="text-text-primary font-medium">
+                    ${(meta.estimated_cost_usd ?? 0).toFixed(6)} / ${(meta.cost_usd ?? 0).toFixed(6)}
+                    {meta.cost_basis ? ` (${meta.cost_basis})` : ""}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[10px] uppercase">Time &amp; Validation</span>
+                  <span className="text-text-primary font-medium">
+                    {meta.latency_ms ? `${Math.round(meta.latency_ms)} ms` : "—"} ·{" "}
+                    <span
+                      className={
+                        meta.validation_status === "passed"
+                          ? "text-emerald-400"
+                          : meta.validation_status === "failed"
+                            ? "text-rose-400"
+                            : "text-text-secondary"
+                      }
+                    >
+                      {meta.validation_status || "not_run"}
+                      {typeof meta.quality_score === "number" ? ` (${meta.quality_score})` : ""}
+                    </span>
                   </span>
                 </div>
               </div>
-              {meta.routing_reason && (
-                <p className="pt-1 border-t border-border-subtle/60">
-                  <span className="text-text-primary font-medium">Routing Reason: </span>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/60 pt-2">
+                <div>
+                  <span className="text-text-primary font-medium">Selection Reason: </span>
                   {meta.routing_reason}
-                </p>
+                </div>
+                {typeof meta.baseline_estimated_cost_usd === "number" && (
+                  <span className="text-emerald-400 font-medium">
+                    Baseline ({meta.baseline_model || "Premium"}): ${meta.baseline_estimated_cost_usd.toFixed(6)}
+                  </span>
+                )}
+              </div>
+
+              {meta.validation_checks && meta.validation_checks.length > 0 && (
+                <div className="border-t border-border-subtle/60 pt-2">
+                  <span className="block text-[10px] uppercase mb-1">Validation Checks ({meta.evaluation_method})</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {meta.validation_checks.map((chk) => (
+                      <span
+                        key={chk.name}
+                        title={chk.detail}
+                        className={`rounded px-2 py-0.5 text-[10px] ${
+                          chk.passed ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"
+                        }`}
+                      >
+                        {chk.passed ? "✓" : "✕"} {chk.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
               )}
-              {meta.escalation_reason && (
-                <p className="text-amber-300">
-                  <span className="font-medium">Escalation: </span>
-                  {meta.escalation_reason}
-                </p>
+
+              {meta.escalation_history && meta.escalation_history.length > 1 && (
+                <div className="border-t border-border-subtle/60 pt-2">
+                  <span className="block text-[10px] uppercase mb-1">Escalation History</span>
+                  <div className="space-y-1">
+                    {meta.escalation_history.map((h) => (
+                      <div key={h.attempt} className="flex flex-wrap items-center justify-between gap-2 rounded bg-bg-primary/60 px-2 py-1 text-[11px]">
+                        <span>
+                          #{h.attempt} {h.model_name} ({h.tier}) — <strong className="capitalize">{h.status}</strong>
+                        </span>
+                        <span>
+                          {h.tokens} tok · ${h.cost_usd.toFixed(6)} · {Math.round(h.latency_ms)} ms
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {meta.subtasks && meta.subtasks.length > 0 && (
+                <div className="border-t border-border-subtle/60 pt-2">
+                  <span className="block text-[10px] uppercase mb-1">Decomposed Subtasks</span>
+                  <div className="space-y-1">
+                    {meta.subtasks.map((st) => (
+                      <div key={st.index} className="flex flex-wrap items-center justify-between gap-2 rounded bg-bg-primary/60 px-2 py-1 text-[11px]">
+                        <span className="truncate max-w-[320px]">{st.title}</span>
+                        <span>
+                          {st.model_name || "N/A"} ({st.tier}) · {st.status} · {st.tokens ?? 0} tok
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {meta.alternative_models && meta.alternative_models.length > 0 && (
+                <div className="border-t border-border-subtle/60 pt-2">
+                  <span className="block text-[10px] uppercase mb-1">Alternative Models Considered</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {meta.alternative_models.map((alt) => (
+                      <button
+                        key={alt.model_id}
+                        type="button"
+                        onClick={() => onRetryWithModel?.(message.id, alt.model_id)}
+                        disabled={!onRetryWithModel}
+                        className="rounded-lg border border-border-subtle bg-bg-primary px-2 py-0.5 text-[11px] hover:border-cyan-400/50 hover:text-text-primary disabled:opacity-70"
+                        title="Override and retry with this model"
+                      >
+                        {alt.display_name} ({alt.tier} · ~${alt.estimated_cost_usd.toFixed(6)})
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           )}

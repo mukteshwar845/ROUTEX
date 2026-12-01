@@ -158,6 +158,12 @@ class ProviderCreateRequest(BaseModel):
     api_key_env_var: str | None = None
 
 
+class ProviderUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=2, max_length=120)
+    base_url: str | None = Field(default=None, min_length=5, max_length=500)
+    is_enabled: bool | None = None
+
+
 class ModelCreateRequest(BaseModel):
     provider_id: str
     model_identifier: str = Field(min_length=1, max_length=200)
@@ -213,6 +219,7 @@ class BenchmarkPromptItem(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     prompt: str = Field(min_length=1, max_length=4000)
     category: str = "general"
+    expected_substrings: list[str] = Field(default_factory=list)
 
 
 class BenchmarkCreateRequest(BaseModel):

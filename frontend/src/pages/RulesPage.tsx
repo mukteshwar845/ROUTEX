@@ -187,6 +187,18 @@ export const RulesPage: React.FC = () => {
                 />
               </div>
               <div>
+                <label className="mb-1 block text-[11px] text-text-secondary">Min Quality Threshold (0–1)</label>
+                <input
+                  type="number"
+                  step="0.05"
+                  min={0}
+                  max={1}
+                  value={form.min_quality_score}
+                  onChange={(e) => setForm({ ...form, min_quality_score: Number(e.target.value) })}
+                  className="w-full rounded-xl border border-border-subtle bg-bg-primary px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
                 <label className="mb-1 block text-[11px] text-text-secondary">Force Tier Override</label>
                 <select
                   value={form.force_tier}
