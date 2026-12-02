@@ -9,6 +9,7 @@ import { MessageBubble } from "@/components/MessageBubble";
 import { LoginPage } from "@/pages/AuthPages";
 import { ChatPage } from "@/pages/ChatPage";
 import { ExploreModelsPage } from "@/pages/ExploreModelsPage";
+import { SettingsPage } from "@/pages/SettingsPage";
 
 const renderWithProviders = (ui: React.ReactElement) => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -275,6 +276,22 @@ describe("ROUTEX Frontend Components", () => {
     expect(screen.getByText("Settings")).toBeInTheDocument();
     expect(screen.getByText("Help & Shortcuts")).toBeInTheDocument();
     expect(screen.getByText("Sign out")).toBeInTheDocument();
+  });
+
+  it("renders redesigned SettingsPage with Profile, AI & Routing, Appearance, Workspaces, and Security tabs", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />);
+
+    expect(screen.getByRole("heading", { name: /Settings & Profile/i })).toBeInTheDocument();
+    expect(screen.getByText("Personal Information")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "AI & Routing" }));
+    expect(screen.getByText("Default Routing Mode")).toBeInTheDocument();
+    expect(screen.getByText("Custom System Instructions")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Security & Privacy" }));
+    expect(screen.getByText("Change Password")).toBeInTheDocument();
+    expect(screen.getByText("Active Session")).toBeInTheDocument();
   });
 });
 

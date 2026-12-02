@@ -5,11 +5,20 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_user_workspace
 from app.core.config import settings
+from app.core.security import hash_password, verify_password
 from app.db.session import get_db
 from app.models.entities import RoutingRule, User, UserPreference, Workspace, WorkspaceMember
-from app.schemas.api import PreferencesOut, PreferencesUpdate, UserOut, WorkspaceCreate, WorkspaceOut
+from app.schemas.api import (
+    ChangePasswordRequest,
+    PreferencesOut,
+    PreferencesUpdate,
+    UserOut,
+    WorkspaceCreate,
+    WorkspaceOut,
+    WorkspaceUpdate,
+)
 
 router = APIRouter(tags=["users_workspaces_settings"])
 
@@ -63,6 +72,25 @@ async def create_workspace(
     return ws
 
 
+@router.patch("/workspaces/{workspace_id}", response_model=WorkspaceOut)
+async def update_workspace(
+    workspace_id: str,
+    payload: WorkspaceUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ws = await get_user_workspace(workspace_id, current_user, db)
+    if ws.owner_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the workspace owner can rename this workspace.",
+        )
+    ws.name = payload.name.strip()
+    await db.commit()
+    await db.refresh(ws)
+    return ws
+
+
 @router.get("/settings", response_model=PreferencesOut)
 async def get_settings_preferences(
     current_user: User = Depends(get_current_user),
@@ -111,4 +139,25 @@ async def update_profile(
     await db.commit()
     await db.refresh(current_user)
     return current_user
+
+
+@router.post("/users/me/password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect.",
+        )
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from your current password.",
+        )
+    current_user.hashed_password = hash_password(payload.new_password)
+    await db.commit()
+    return {"message": "Password updated successfully."}
 

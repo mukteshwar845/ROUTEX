@@ -59,6 +59,26 @@ async def test_auth_lifecycle_and_password_reset(client):
         json={"email": "alice@example.com", "password": "NewStrongPassword456!"},
     )
     assert login_resp.status_code == 200
+    new_token = login_resp.json()["access_token"]
+
+    # Authenticated password change & workspace rename
+    pw_change = await client.post(
+        "/api/v1/users/me/password",
+        headers={"Authorization": f"Bearer {new_token}"},
+        json={
+            "current_password": "NewStrongPassword456!",
+            "new_password": "EvenStrongerPassword789!",
+        },
+    )
+    assert pw_change.status_code == 200
+
+    ws_rename = await client.patch(
+        f"/api/v1/workspaces/{ws_id}",
+        headers={"Authorization": f"Bearer {new_token}"},
+        json={"name": "Alice Research Lab"},
+    )
+    assert ws_rename.status_code == 200
+    assert ws_rename.json()["name"] == "Alice Research Lab"
 
 
 @pytest.mark.asyncio
