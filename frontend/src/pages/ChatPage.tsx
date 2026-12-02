@@ -421,30 +421,35 @@ export const ChatPage: React.FC = () => {
               )}
 
               {errorBanner && (() => {
-                const isSetupError =
+                const isNoProvidersError =
                   errorBanner.code === "no_models_available" ||
-                  errorBanner.code === "no_matching_model" ||
-                  errorBanner.code === "model_unavailable" ||
                   /(no ai providers|no llm providers|not configured)/i.test(errorBanner.message);
+                const isModelSelectionError =
+                  errorBanner.code === "model_unavailable" ||
+                  errorBanner.code === "no_matching_model";
 
-                const title = isSetupError
-                  ? "Connect an AI provider to start chatting"
-                  : "Unable to complete response";
-                const description = isSetupError
-                  ? "No language models are currently connected. Connect a cloud provider or start a local Ollama runtime in Models & Providers."
-                  : "ROUTEX encountered an issue while reaching the model provider. You can retry your message or review provider status.";
+                const title = isNoProvidersError
+                  ? "No active AI models available"
+                  : isModelSelectionError
+                    ? "Selected model is currently unavailable"
+                    : "Unable to complete response";
+                const description = isNoProvidersError
+                  ? "No language models are currently reachable on the server. Check model availability or contact your administrator."
+                  : isModelSelectionError
+                    ? "The selected model or tier is offline or disabled. Switch to Auto Routing to use an active model, or view available models."
+                    : "ROUTEX encountered an issue while reaching the model. You can retry your message or check model status.";
 
                 return (
                   <div className="my-4 rounded-2xl border border-[#383838] bg-[#262626] p-4 shadow-sm">
                     <div className="flex items-start gap-3.5">
                       <div
                         className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
-                          isSetupError
+                          isNoProvidersError || isModelSelectionError
                             ? "border-violet-500/30 bg-violet-500/15 text-violet-300"
                             : "border-amber-500/30 bg-amber-500/15 text-amber-300"
                         }`}
                       >
-                        {isSetupError ? (
+                        {isNoProvidersError || isModelSelectionError ? (
                           <Server className="h-4 w-4" />
                         ) : (
                           <AlertTriangle className="h-4 w-4" />
@@ -458,16 +463,48 @@ export const ChatPage: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => navigate("/models")}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white transition"
-                          >
-                            <span>{isSetupError ? "Connect a Provider" : "Check Providers"}</span>
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
+                          {isModelSelectionError && lastFailedPayload && !isStreaming ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModelPreference("auto");
+                                runStream(
+                                  {
+                                    ...lastFailedPayload,
+                                    model_preference: "auto",
+                                    explicit_model_id: undefined,
+                                  },
+                                  false
+                                );
+                              }}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white transition"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Use Auto Routing &amp; Retry</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => navigate("/models")}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white transition"
+                            >
+                              <span>View Models</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          )}
 
-                          {lastFailedPayload && !isStreaming && (
+                          {isModelSelectionError && (
+                            <button
+                              type="button"
+                              onClick={() => navigate("/models")}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#3A3A3A] bg-[#2C2C2C] px-3 text-xs font-medium text-[#F5F5F5] hover:bg-[#353535] transition"
+                            >
+                              <span>View Models</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+
+                          {!isModelSelectionError && lastFailedPayload && !isStreaming && (
                             <button
                               type="button"
                               onClick={() => runStream(lastFailedPayload, false)}
