@@ -140,8 +140,8 @@ export interface ModelProviderInfo {
   name: string;
   display_name: string;
   provider_type: string;
-  base_url: string;
-  api_key_env_var: string | null;
+  base_url?: string;
+  api_key_env_var?: string | null;
   api_key_configured: boolean;
   is_enabled: boolean;
   status: string;

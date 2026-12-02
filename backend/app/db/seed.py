@@ -123,25 +123,36 @@ DEFAULT_MODELS = [
     },
     {
         "provider_name": "gemini",
-        "model_identifier": "gemini-2.0-flash",
-        "display_name": "Gemini 2.0 Flash",
+        "model_identifier": "gemini-flash-lite-latest",
+        "display_name": "Gemini Flash-Lite Latest",
+        "tier": "balanced",
+        "capabilities": ["chat", "code", "summarization", "extraction", "vision", "json_mode", "long_context"],
+        "context_window": 1000000,
+        "input_price_per_1m": 0.075,
+        "output_price_per_1m": 0.30,
+        "quality_score_prior": 0.85,
+    },
+    {
+        "provider_name": "gemini",
+        "model_identifier": "gemini-3.1-flash-lite",
+        "display_name": "Gemini 3.1 Flash Lite",
         "tier": "balanced",
         "capabilities": ["chat", "code", "summarization", "extraction", "vision", "json_mode", "long_context"],
         "context_window": 1000000,
         "input_price_per_1m": 0.10,
         "output_price_per_1m": 0.40,
-        "quality_score_prior": 0.86,
+        "quality_score_prior": 0.87,
     },
     {
         "provider_name": "gemini",
-        "model_identifier": "gemini-2.5-pro",
-        "display_name": "Gemini 2.5 Pro",
+        "model_identifier": "gemini-3.8-flash",
+        "display_name": "Gemini 3.8 Flash",
         "tier": "premium",
         "capabilities": ["chat", "code", "reasoning", "summarization", "vision", "json_mode", "long_context"],
         "context_window": 1000000,
-        "input_price_per_1m": 1.25,
-        "output_price_per_1m": 10.00,
-        "quality_score_prior": 0.95,
+        "input_price_per_1m": 0.30,
+        "output_price_per_1m": 1.20,
+        "quality_score_prior": 0.94,
     },
     {
         "provider_name": "openrouter",
@@ -193,6 +204,19 @@ async def seed_providers_and_models(db: AsyncSession) -> None:
                 is_enabled=True,
             )
             db.add(model)
+
+    # Disable deprecated Gemini models if present from an earlier seed
+    if "gemini" in providers_by_name:
+        deprecated_ids = ("gemini-2.0-flash", "gemini-2.5-pro")
+        dep_res = await db.execute(
+            select(LLMModel).where(
+                LLMModel.provider_id == providers_by_name["gemini"].id,
+                LLMModel.model_identifier.in_(deprecated_ids),
+            )
+        )
+        for dep_model in dep_res.scalars().all():
+            dep_model.is_enabled = False
+            dep_model.is_available = False
 
     await db.commit()
 

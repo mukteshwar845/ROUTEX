@@ -9,8 +9,6 @@ import {
   ChevronRight,
   ChevronUp,
   Cpu,
-  Eye,
-  EyeOff,
   HardDrive,
   Info,
   Loader2,
@@ -18,10 +16,7 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Server,
   Sparkles,
-  Terminal,
-  Wrench,
   X,
   XCircle,
 } from "lucide-react";
@@ -66,7 +61,7 @@ const PROVIDER_META: Record<
   },
   gemini: {
     short: "GM",
-    description: "Gemini 2.5 Pro and 2.0 Flash with 1M-token context windows.",
+    description: "Gemini Flash-Lite and 3.8 Flash with 1M-token context windows.",
     docsHint: "Requires a Google AI Studio / Gemini API key.",
     accentClass: "bg-blue-500/15 text-blue-300 border-blue-500/25",
   },
@@ -100,7 +95,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
 function getProviderUIState(p: ModelProviderInfo, isTesting: boolean): ProviderUIState {
   if (isTesting) return "testing";
   if (!p.is_enabled || p.status === "disabled") return "disabled";
-  if (p.api_key_env_var && !p.api_key_configured) return "not_configured";
+  if (p.status === "not_configured" || !p.api_key_configured) return "not_configured";
   if (p.status === "connected") return "connected";
   if (
     p.last_error &&
@@ -118,28 +113,28 @@ function getStatusBadge(state: ProviderUIState) {
         label: "Connected",
         badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/25",
         dotClass: "bg-emerald-400",
-        summary: "Credentials verified and ready for intelligent routing.",
+        summary: "Operational and ready for intelligent routing.",
       };
     case "not_configured":
       return {
-        label: "Setup Required",
+        label: "Standby",
         badgeClass: "bg-zinc-500/15 text-zinc-300 border-zinc-500/25",
         dotClass: "bg-zinc-400",
-        summary: "Connect your API credentials to start using this provider.",
+        summary: "Managed on the server. Not currently active in this deployment.",
       };
     case "connection_failed":
       return {
-        label: "Connection Failed",
+        label: "Unavailable",
         badgeClass: "bg-rose-500/15 text-rose-300 border-rose-500/25",
         dotClass: "bg-rose-400",
-        summary: "Unable to verify the provider. Review your configuration and try again.",
+        summary: "Provider is currently unreachable.",
       };
     case "unavailable":
       return {
         label: "Unavailable",
         badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/25",
         dotClass: "bg-amber-400",
-        summary: "ROUTEX could not reach this provider. Check its connection settings.",
+        summary: "ROUTEX could not reach this provider right now.",
       };
     case "disabled":
       return {
@@ -174,27 +169,8 @@ export const ExploreModelsPage: React.FC = () => {
 
   // Provider states & menus
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [diagnosticsOpenId, setDiagnosticsOpenId] = useState<string | null>(null);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [confirmDisable, setConfirmDisable] = useState<ModelProviderInfo | null>(null);
-
-  // Configure Provider modal
-  const [configuringProvider, setConfiguringProvider] = useState<ModelProviderInfo | null>(null);
-  const [provBaseUrl, setProvBaseUrl] = useState("");
-  const [provApiKey, setProvApiKey] = useState("");
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [provSaving, setProvSaving] = useState(false);
-  const [provFeedback, setProvFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
-
-  // Add Provider modal
-  const [addingProvider, setAddingProvider] = useState(false);
-  const [newProvider, setNewProvider] = useState({
-    name: "",
-    display_name: "",
-    provider_type: "openai",
-    base_url: "https://api.openai.com/v1",
-    api_key_env_var: "",
-  });
 
   // Model Registry filters & pagination
   const [searchQuery, setSearchQuery] = useState("");
@@ -247,9 +223,7 @@ export const ExploreModelsPage: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setConfiguringProvider(null);
         setEditingModel(null);
-        setAddingProvider(false);
         setAddingModel(false);
         setConfirmDisable(null);
         setMenuOpenId(null);
@@ -304,15 +278,6 @@ export const ExploreModelsPage: React.FC = () => {
   const currentPage = Math.min(page, totalPages);
   const paginatedModels = filteredModels.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-  const openConfigureModal = (p: ModelProviderInfo) => {
-    setConfiguringProvider(p);
-    setProvBaseUrl(p.base_url);
-    setProvApiKey("");
-    setShowApiKey(false);
-    setProvFeedback(null);
-    setMenuOpenId(null);
-  };
-
   const handleTestProvider = async (p: ModelProviderInfo) => {
     setTestingId(p.id);
     try {
@@ -362,85 +327,6 @@ export const ExploreModelsPage: React.FC = () => {
     } finally {
       setConfirmDisable(null);
       setMenuOpenId(null);
-    }
-  };
-
-  const handleSaveProviderConfig = async (e: React.FormEvent, testOnly = false) => {
-    e.preventDefault();
-    if (!configuringProvider) return;
-    setProvSaving(true);
-    setProvFeedback(null);
-    try {
-      if (testOnly && !provApiKey.trim() && provBaseUrl.trim() === configuringProvider.base_url) {
-        const res = await apiFetch<{ health: { status: string; error?: string } }>(
-          `/providers/${configuringProvider.id}/test`,
-          { method: "POST" }
-        );
-        await queryClient.invalidateQueries({ queryKey: ["providers"] });
-        await queryClient.invalidateQueries({ queryKey: ["models"] });
-        setProvFeedback({
-          type: res.health.status === "connected" ? "success" : "error",
-          text:
-            res.health.status === "connected"
-              ? "Connection verified successfully."
-              : res.health.error || "Unable to verify connection.",
-        });
-      } else {
-        const res = await apiFetch<{ health: { status: string; error?: string } }>(
-          `/providers/${configuringProvider.id}/credentials`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              base_url: provBaseUrl.trim() || undefined,
-              api_key: provApiKey.trim() ? provApiKey.trim() : undefined,
-            }),
-          }
-        );
-        setProvApiKey("");
-        await queryClient.invalidateQueries({ queryKey: ["providers"] });
-        await queryClient.invalidateQueries({ queryKey: ["models"] });
-        if (res.health.status === "connected") {
-          setProvFeedback({ type: "success", text: "Configuration saved and connection verified." });
-          pushToast("success", `${configuringProvider.display_name} connected.`);
-        } else {
-          setProvFeedback({
-            type: "error",
-            text: res.health.error || "Configuration saved, but connection could not be verified.",
-          });
-        }
-      }
-    } catch (err: any) {
-      setProvFeedback({ type: "error", text: err.message || "Failed to save configuration." });
-    } finally {
-      setProvSaving(false);
-    }
-  };
-
-  const handleCreateProvider = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch("/providers", {
-        method: "POST",
-        body: JSON.stringify({
-          name: newProvider.name.trim().toLowerCase(),
-          display_name: newProvider.display_name.trim(),
-          provider_type: newProvider.provider_type,
-          base_url: newProvider.base_url.trim(),
-          api_key_env_var: newProvider.api_key_env_var.trim() || null,
-        }),
-      });
-      setAddingProvider(false);
-      setNewProvider({
-        name: "",
-        display_name: "",
-        provider_type: "openai",
-        base_url: "https://api.openai.com/v1",
-        api_key_env_var: "",
-      });
-      await queryClient.invalidateQueries({ queryKey: ["providers"] });
-      pushToast("success", "Provider registered.");
-    } catch (err: any) {
-      pushToast("error", err.message || "Failed to create provider.");
     }
   };
 
@@ -509,8 +395,6 @@ export const ExploreModelsPage: React.FC = () => {
     }
   };
 
-  const firstCloudProvider = providers.find((p) => p.provider_type !== "ollama") || providers[0];
-
   return (
     <AppLayout title="Models & Providers">
       <div className="mx-auto max-w-6xl space-y-8 px-4 py-6 sm:px-6">
@@ -564,14 +448,6 @@ export const ExploreModelsPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setAddingProvider(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#3A3A3A] bg-[#262626] px-3.5 text-xs font-medium text-[#F5F5F5] hover:bg-[#2C2C2C] transition"
-              >
-                <Server className="h-3.5 w-3.5 text-violet-400" />
-                <span>Add Provider</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => setAddingModel(true)}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white transition"
               >
@@ -605,43 +481,32 @@ export const ExploreModelsPage: React.FC = () => {
           </div>
         </header>
 
-        {/* 2. Onboarding Banner when zero providers are connected */}
+        {/* 2. Status Banner when zero providers are connected */}
         {!loadingProviders && connectedProvidersCount === 0 && (
           <section className="rounded-2xl border border-violet-500/25 bg-[#262626] p-6">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
               <div className="space-y-2 max-w-2xl">
                 <div className="inline-flex items-center gap-2 rounded-full bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">
                   <Sparkles className="h-3 w-3" />
-                  <span>Setup Progress: 0 of {providers.length} providers connected</span>
+                  <span>Active Providers: 0 of {providers.length}</span>
                 </div>
                 <h2 className="text-lg font-semibold text-[#F5F5F5]">
-                  Connect your first AI provider
+                  No active AI providers available
                 </h2>
                 <p className="text-xs leading-5 text-[#A1A1AA]">
-                  Connect a local or cloud-based language model to start intelligent routing with ROUTEX.
-                  You can begin privately with Ollama at zero token cost and add cloud providers anytime.
+                  Provider credentials are managed securely on the server. Run a connection check or contact your workspace administrator if providers remain offline.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {firstCloudProvider && (
-                  <button
-                    type="button"
-                    onClick={() => openConfigureModal(firstCloudProvider)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white transition"
-                  >
-                    <span>Connect a Cloud Provider</span>
-                  </button>
-                )}
-                {ollamaProvider && (
-                  <button
-                    type="button"
-                    onClick={() => openConfigureModal(ollamaProvider)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#3A3A3A] bg-[#2C2C2C] px-3.5 text-xs font-medium text-[#F5F5F5] hover:bg-[#333333] transition"
-                  >
-                    <Terminal className="h-3.5 w-3.5 text-cyan-300" />
-                    <span>Set Up Ollama</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleRefreshAll}
+                  disabled={testingId !== null}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white disabled:opacity-50 transition"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${testingId === "all" ? "animate-spin" : ""}`} />
+                  <span>Check Connections</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => registryRef.current?.scrollIntoView({ behavior: "smooth" })}
@@ -695,7 +560,6 @@ export const ExploreModelsPage: React.FC = () => {
                   accentClass: "bg-zinc-500/15 text-zinc-300 border-zinc-500/25",
                 };
                 const providerModelCount = models.filter((m) => m.provider_id === p.id).length;
-                const diagOpen = diagnosticsOpenId === p.id;
                 const menuOpen = menuOpenId === p.id;
 
                 return (
@@ -733,48 +597,11 @@ export const ExploreModelsPage: React.FC = () => {
                       {/* Middle: Description + Clean human-readable status summary */}
                       <p className="mt-3.5 text-xs leading-5 text-[#A1A1AA]">{meta.description}</p>
                       <p className="mt-2 text-xs text-[#71717A]">{statusInfo.summary}</p>
-
-                      {/* Expandable Diagnostics */}
-                      {diagOpen && (
-                        <div className="mt-3 rounded-xl border border-[#343434] bg-[#1E1E1E] p-3 text-[11px] text-[#A1A1AA] space-y-1">
-                          <div className="flex justify-between gap-2">
-                            <span className="text-[#71717A]">Endpoint</span>
-                            <span className="truncate font-mono text-[#F5F5F5]">{p.base_url}</span>
-                          </div>
-                          {p.api_key_env_var && (
-                            <div className="flex justify-between gap-2">
-                              <span className="text-[#71717A]">Credential</span>
-                              <span>
-                                {p.api_key_configured ? "Configured" : `Missing (${p.api_key_env_var})`}
-                              </span>
-                            </div>
-                          )}
-                          {p.last_checked_at && (
-                            <div className="flex justify-between gap-2">
-                              <span className="text-[#71717A]">Last Checked</span>
-                              <span>{new Date(p.last_checked_at).toLocaleTimeString()}</span>
-                            </div>
-                          )}
-                          {p.last_error && (
-                            <div className="pt-1 border-t border-[#303030] text-amber-300/90 break-words">
-                              {p.last_error}
-                            </div>
-                          )}
-                        </div>
-                      )}
                     </div>
 
-                    {/* Bottom: Configure, Test Connection, Menu */}
+                    {/* Bottom: Test Connection, Menu */}
                     <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#303030] pt-3.5">
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openConfigureModal(p)}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C2C2C] px-3 text-xs font-medium text-[#F5F5F5] hover:bg-[#353535] transition"
-                        >
-                          <Wrench className="h-3 w-3 text-[#A1A1AA]" />
-                          <span>Configure</span>
-                        </button>
                         <button
                           type="button"
                           onClick={() => handleTestProvider(p)}
@@ -797,16 +624,6 @@ export const ExploreModelsPage: React.FC = () => {
                         </button>
                         {menuOpen && (
                           <div className="absolute right-0 bottom-9 z-30 w-44 rounded-xl border border-[#3A3A3A] bg-[#2C2C2C] p-1 shadow-xl">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDiagnosticsOpenId(diagOpen ? null : p.id);
-                                setMenuOpenId(null);
-                              }}
-                              className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs text-[#F5F5F5] hover:bg-[#383838]"
-                            >
-                              {diagOpen ? "Hide diagnostics" : "View diagnostics"}
-                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -872,14 +689,6 @@ export const ExploreModelsPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openConfigureModal(ollamaProvider)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#2C2C2C] px-3 text-xs font-medium text-[#F5F5F5] hover:bg-[#353535]"
-                >
-                  <Wrench className="h-3 w-3" />
-                  <span>Configure Endpoint</span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleTestProvider(ollamaProvider)}
                   disabled={testingId === ollamaProvider.id}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#3A3A3A] px-3 text-xs text-[#F5F5F5] hover:bg-[#2C2C2C]"
@@ -894,8 +703,10 @@ export const ExploreModelsPage: React.FC = () => {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
               <div className="rounded-xl border border-[#303030] bg-[#1E1E1E] p-3">
-                <div className="text-[11px] text-[#71717A]">Configured Endpoint</div>
-                <div className="mt-1 truncate font-mono text-[#F5F5F5]">{ollamaProvider.base_url}</div>
+                <div className="text-[11px] text-[#71717A]">Runtime Status</div>
+                <div className="mt-1 font-medium text-[#F5F5F5]">
+                  {ollamaProvider.status === "connected" ? "Running locally" : "Offline"}
+                </div>
               </div>
               <div className="rounded-xl border border-[#303030] bg-[#1E1E1E] p-3">
                 <div className="text-[11px] text-[#71717A]">Installed &amp; Reachable Models</div>
@@ -930,9 +741,7 @@ export const ExploreModelsPage: React.FC = () => {
               </div>
             ) : (
               <div className="rounded-xl border border-[#303030] bg-[#1E1E1E] px-3.5 py-2.5 text-xs text-[#A1A1AA]">
-                No running Ollama models detected at{" "}
-                <code className="text-[#F5F5F5]">{ollamaProvider.base_url}</code>. If ROUTEX runs inside Docker while Ollama runs on the host, configure the endpoint as{" "}
-                <code className="text-cyan-300">http://host.docker.internal:11434</code>.
+                No running local Ollama models detected right now.
               </div>
             )}
           </section>
@@ -1272,206 +1081,6 @@ export const ExploreModelsPage: React.FC = () => {
             </>
           )}
         </section>
-
-        {/* MODAL: Configure Provider */}
-        {configuringProvider && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <form
-              onSubmit={(e) => handleSaveProviderConfig(e, false)}
-              className="w-full max-w-md rounded-2xl border border-[#3A3A3A] bg-[#262626] p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-semibold text-[#F5F5F5]">
-                  Configure {configuringProvider.display_name}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setConfiguringProvider(null)}
-                  className="rounded-lg p-1 text-[#A1A1AA] hover:bg-[#333333] hover:text-white"
-                  aria-label="Close modal"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <p className="text-xs text-[#A1A1AA]">
-                {PROVIDER_META[configuringProvider.provider_type]?.docsHint ||
-                  "Configure provider endpoint and credentials."}
-              </p>
-
-              {configuringProvider.api_key_env_var && (
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-xs font-medium text-[#A1A1AA]">API Key</label>
-                    {configuringProvider.api_key_configured && (
-                      <span className="text-[11px] text-emerald-400">Stored on server</span>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showApiKey ? "text" : "password"}
-                      value={provApiKey}
-                      onChange={(e) => setProvApiKey(e.target.value)}
-                      placeholder={
-                        configuringProvider.api_key_configured
-                          ? "•••••••••••••••• (leave blank to keep existing)"
-                          : "Enter API key"
-                      }
-                      className="w-full rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] py-2 pl-3 pr-9 text-xs text-[#F5F5F5] focus:border-violet-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowApiKey(!showApiKey)}
-                      className="absolute right-2.5 top-2 text-[#71717A] hover:text-[#F5F5F5]"
-                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                    >
-                      {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#71717A]">
-                    Keys are sent over POST to the backend and are never stored in browser storage.
-                  </p>
-                </div>
-              )}
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#A1A1AA]">
-                  Endpoint Base URL
-                </label>
-                <input
-                  type="url"
-                  required
-                  value={provBaseUrl}
-                  onChange={(e) => setProvBaseUrl(e.target.value)}
-                  className="w-full rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-2 font-mono text-xs text-[#F5F5F5] focus:border-violet-500 focus:outline-none"
-                />
-                {configuringProvider.provider_type === "ollama" && (
-                  <p className="mt-1.5 text-[11px] text-[#71717A]">
-                    Running locally? Use <code>http://localhost:11434</code>. Running ROUTEX inside Docker? Use{" "}
-                    <code className="text-cyan-300">http://host.docker.internal:11434</code>.
-                  </p>
-                )}
-              </div>
-
-              {provFeedback && (
-                <div
-                  className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
-                    provFeedback.type === "success"
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                      : "border-rose-500/30 bg-rose-500/10 text-rose-300"
-                  }`}
-                >
-                  {provFeedback.type === "success" ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  )}
-                  <span>{provFeedback.text}</span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setConfiguringProvider(null)}
-                  className="rounded-xl px-3 py-2 text-xs text-[#A1A1AA] hover:bg-[#323232]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={provSaving}
-                  onClick={(e) => handleSaveProviderConfig(e, true)}
-                  className="rounded-xl border border-[#3A3A3A] bg-[#2C2C2C] px-3.5 py-2 text-xs font-medium text-[#F5F5F5] hover:bg-[#353535] disabled:opacity-50"
-                >
-                  Test Connection
-                </button>
-                <button
-                  type="submit"
-                  disabled={provSaving}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-4 py-2 text-xs font-medium text-[#171717] hover:bg-white disabled:opacity-50"
-                >
-                  {provSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  <span>Save Configuration</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* MODAL: Add Provider */}
-        {addingProvider && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-            <form
-              onSubmit={handleCreateProvider}
-              className="w-full max-w-md rounded-2xl border border-[#3A3A3A] bg-[#262626] p-6 shadow-2xl space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-semibold text-[#F5F5F5]">Add Provider</h3>
-                <button
-                  type="button"
-                  onClick={() => setAddingProvider(false)}
-                  className="rounded-lg p-1 text-[#A1A1AA] hover:bg-[#333333]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="space-y-3">
-                <input
-                  type="text"
-                  required
-                  pattern="^[a-z0-9_-]+$"
-                  placeholder="Slug name (e.g. groq-prod)"
-                  value={newProvider.name}
-                  onChange={(e) => setNewProvider({ ...newProvider, name: e.target.value })}
-                  className="w-full rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-2 text-xs text-[#F5F5F5]"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Display name (e.g. Groq Cloud)"
-                  value={newProvider.display_name}
-                  onChange={(e) => setNewProvider({ ...newProvider, display_name: e.target.value })}
-                  className="w-full rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-2 text-xs text-[#F5F5F5]"
-                />
-                <select
-                  value={newProvider.provider_type}
-                  onChange={(e) => setNewProvider({ ...newProvider, provider_type: e.target.value })}
-                  className="w-full rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-2 text-xs text-[#F5F5F5]"
-                >
-                  <option value="openai">OpenAI-Compatible</option>
-                  <option value="ollama">Ollama</option>
-                  <option value="anthropic">Anthropic</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="openrouter">OpenRouter</option>
-                </select>
-                <input
-                  type="url"
-                  required
-                  placeholder="Base URL"
-                  value={newProvider.base_url}
-                  onChange={(e) => setNewProvider({ ...newProvider, base_url: e.target.value })}
-                  className="w-full rounded-xl border border-[#3A3A3A] bg-[#1E1E1E] px-3 py-2 font-mono text-xs text-[#F5F5F5]"
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAddingProvider(false)}
-                  className="rounded-xl px-3 py-2 text-xs text-[#A1A1AA] hover:bg-[#323232]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-xl bg-[#F5F5F5] px-4 py-2 text-xs font-medium text-[#171717]"
-                >
-                  Create Provider
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
 
         {/* MODAL: Register Model */}
         {addingModel && (

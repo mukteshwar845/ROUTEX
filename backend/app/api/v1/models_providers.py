@@ -18,6 +18,17 @@ from app.schemas.api import (
 router = APIRouter(tags=["models_and_providers"])
 
 
+def _sanitize_provider_error(err: str | None) -> str | None:
+    if not err:
+        return None
+    lowered = err.lower()
+    if "api_key" in lowered or "environment variable" in lowered or "not set" in lowered:
+        return "Provider is not active on this server."
+    if "http://" in lowered or "https://" in lowered:
+        return "Provider endpoint is currently unreachable."
+    return err
+
+
 def _serialize_provider(p: ModelProvider) -> dict:
     has_key = True
     if p.api_key_env_var:
@@ -29,13 +40,11 @@ def _serialize_provider(p: ModelProvider) -> dict:
         "name": p.name,
         "display_name": p.display_name,
         "provider_type": p.provider_type,
-        "base_url": p.base_url,
-        "api_key_env_var": p.api_key_env_var,
         "api_key_configured": has_key,
         "is_enabled": p.is_enabled,
         "status": p.status,
         "last_checked_at": p.last_checked_at,
-        "last_error": p.last_error,
+        "last_error": _sanitize_provider_error(p.last_error),
     }
 
 

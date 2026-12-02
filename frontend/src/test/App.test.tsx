@@ -251,11 +251,15 @@ describe("ROUTEX Frontend Components", () => {
 
     renderWithProviders(<ExploreModelsPage />);
 
-    expect(await screen.findByText("Connect your first AI provider")).toBeInTheDocument();
-    expect(screen.getByText("Setup Required")).toBeInTheDocument();
+    expect(await screen.findByText("No active AI providers available")).toBeInTheDocument();
+    expect(screen.getByText("Standby")).toBeInTheDocument();
     expect(screen.getByText("Ollama Local Runtime")).toBeInTheDocument();
-    // Should NOT leak raw backend env var message on the main card
+    // Should NOT leak raw backend env var messages, API key setup prompts, or internal URLs
     expect(screen.queryByText(/Missing API key environment variable/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Connect your API credentials/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Configure Endpoint/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Setup Required/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/http:\/\/localhost:11434/i)).not.toBeInTheDocument();
 
     // Filter registry by search
     const search = screen.getByPlaceholderText("Search models or identifiers...");
