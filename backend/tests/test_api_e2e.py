@@ -338,7 +338,7 @@ async def test_local_success_fallback_manual_override_and_invalid_provider(clien
         json={"workspace_id": ws_id, "message": "Hello"},
     )
     assert no_prov.status_code == 200
-    assert "No LLM providers are currently connected" in no_prov.text
+    assert "No AI providers are currently connected" in no_prov.text
 
     # Scenario 12b: Invalid API key returns unavailable status cleanly
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-invalid")

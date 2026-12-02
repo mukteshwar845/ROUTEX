@@ -2,12 +2,17 @@ import React, { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   BookOpen,
   Bug,
+  ChevronDown,
+  ChevronUp,
   Code2,
   FileSearch,
   Loader2,
+  RefreshCw,
+  Server,
   Sparkles,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
@@ -58,7 +63,8 @@ export const ChatPage: React.FC = () => {
   const [streamingAssistant, setStreamingAssistant] = useState<Message | null>(null);
   const [optimisticUserMsg, setOptimisticUserMsg] = useState<Message | null>(null);
   const [routingNotice, setRoutingNotice] = useState<string | null>(null);
-  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<{ message: string; code?: string } | null>(null);
+  const [showErrorDetails, setShowErrorDetails] = useState(false);
   const [lastFailedPayload, setLastFailedPayload] = useState<Record<string, any> | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -96,6 +102,7 @@ export const ChatPage: React.FC = () => {
       return;
     }
     setErrorBanner(null);
+    setShowErrorDetails(false);
     setLastFailedPayload(null);
   }, [conversationId]);
 
@@ -191,9 +198,10 @@ export const ChatPage: React.FC = () => {
               prev ? { ...prev, execution_metadata_json: meta } : prev
             );
           },
-          onError: (errMsg) => {
+          onError: (errMsg, code) => {
             hadError = true;
-            setErrorBanner(errMsg);
+            setShowErrorDetails(false);
+            setErrorBanner({ message: errMsg, code });
             setLastFailedPayload({
               ...payload,
               conversation_id: createdConvId || payload.conversation_id || null,
@@ -216,7 +224,8 @@ export const ChatPage: React.FC = () => {
     } catch (err: any) {
       if (err?.name !== "AbortError") {
         hadError = true;
-        setErrorBanner(err?.message || "Failed to stream response.");
+        setShowErrorDetails(false);
+        setErrorBanner({ message: err?.message || "Failed to stream response." });
         setLastFailedPayload({
           ...payload,
           conversation_id: createdConvId || payload.conversation_id || null,
@@ -411,32 +420,89 @@ export const ChatPage: React.FC = () => {
                 </div>
               )}
 
-              {errorBanner && (
-                <div className="my-3 flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs text-rose-200">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
-                  <div className="space-y-1.5">
-                    <p>{errorBanner}</p>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => navigate("/models")}
-                        className="text-cyan-300 underline hover:text-cyan-200"
+              {errorBanner && (() => {
+                const isSetupError =
+                  errorBanner.code === "no_models_available" ||
+                  errorBanner.code === "no_matching_model" ||
+                  errorBanner.code === "model_unavailable" ||
+                  /(no ai providers|no llm providers|not configured)/i.test(errorBanner.message);
+
+                const title = isSetupError
+                  ? "Connect an AI provider to start chatting"
+                  : "Unable to complete response";
+                const description = isSetupError
+                  ? "No language models are currently connected. Connect a cloud provider or start a local Ollama runtime in Models & Providers."
+                  : "ROUTEX encountered an issue while reaching the model provider. You can retry your message or review provider status.";
+
+                return (
+                  <div className="my-4 rounded-2xl border border-[#383838] bg-[#262626] p-4 shadow-sm">
+                    <div className="flex items-start gap-3.5">
+                      <div
+                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                          isSetupError
+                            ? "border-violet-500/30 bg-violet-500/15 text-violet-300"
+                            : "border-amber-500/30 bg-amber-500/15 text-amber-300"
+                        }`}
                       >
-                        Configure providers in Explore Models →
-                      </button>
-                      {lastFailedPayload && !isStreaming && (
-                        <button
-                          type="button"
-                          onClick={() => runStream(lastFailedPayload, false)}
-                          className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/25"
-                        >
-                          Retry message
-                        </button>
-                      )}
+                        {isSetupError ? (
+                          <Server className="h-4 w-4" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-2.5">
+                        <div>
+                          <h3 className="text-sm font-semibold text-[#F5F5F5]">{title}</h3>
+                          <p className="mt-1 text-xs leading-5 text-[#A1A1AA]">{description}</p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => navigate("/models")}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#F5F5F5] px-3.5 text-xs font-medium text-[#171717] hover:bg-white transition"
+                          >
+                            <span>{isSetupError ? "Connect a Provider" : "Check Providers"}</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+
+                          {lastFailedPayload && !isStreaming && (
+                            <button
+                              type="button"
+                              onClick={() => runStream(lastFailedPayload, false)}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#3A3A3A] bg-[#2C2C2C] px-3 text-xs font-medium text-[#F5F5F5] hover:bg-[#353535] transition"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Retry</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setShowErrorDetails((v) => !v)}
+                            className="inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-[11px] text-[#71717A] hover:text-[#A1A1AA] transition"
+                          >
+                            <span>{showErrorDetails ? "Hide details" : "Details"}</span>
+                            {showErrorDetails ? (
+                              <ChevronUp className="h-3 w-3" />
+                            ) : (
+                              <ChevronDown className="h-3 w-3" />
+                            )}
+                          </button>
+                        </div>
+
+                        {showErrorDetails && (
+                          <div className="rounded-xl border border-[#333333] bg-[#1E1E1E] px-3 py-2 font-mono text-[11px] text-[#A1A1AA] break-words">
+                            {errorBanner.code ? `[${errorBanner.code}] ` : ""}
+                            {errorBanner.message}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
               <div ref={bottomRef} />
             </div>
           )}

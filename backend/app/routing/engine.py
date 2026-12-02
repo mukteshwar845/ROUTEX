@@ -356,9 +356,8 @@ class IntelligentRouterEngine:
                 event="error",
                 data={
                     "error": (
-                        "No LLM providers are currently connected and available. "
-                        "Start Ollama locally or configure a cloud API key (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY) "
-                        "and refresh provider status on the Explore Models page."
+                        "No AI providers are currently connected. "
+                        "Connect a cloud provider or start Ollama on the Models & Providers page to begin chatting."
                     ),
                     "code": "no_models_available",
                 },

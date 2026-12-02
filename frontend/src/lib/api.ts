@@ -59,7 +59,7 @@ export interface StreamCallbacks {
   onMetadata?: (meta: any) => void;
   onDone?: (data: any) => void;
   onSaved?: (data: any) => void;
-  onError?: (err: string) => void;
+  onError?: (err: string, code?: string) => void;
 }
 
 export async function streamChatRequest(
@@ -147,7 +147,7 @@ export async function streamChatRequest(
           callbacks.onSaved?.(parsed);
           break;
         case "error":
-          callbacks.onError?.(parsed.error || "Unknown stream error");
+          callbacks.onError?.(parsed.error || "Unknown stream error", parsed.code);
           break;
       }
     }
